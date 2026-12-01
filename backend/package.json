@@ -47,6 +47,6 @@
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "argon2@0.45.1": true
+    "argon2@0.45.2": true
   }
 }
