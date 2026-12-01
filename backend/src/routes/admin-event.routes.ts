@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { DEFAULT_EVENT_CONFIG, isSupportedEventConfig } from '../domain/game-registry';
 import { broadcastLiveUpdate } from '../services/live-update.service';
 import type { JsonSchemaToTsProvider } from '@fastify/type-provider-json-schema-to-ts';
 import { errorResponseSchema, okResponseSchema } from './schemas/common.schemas';
@@ -32,7 +33,7 @@ import { refreshPlayersForSnapshot } from '../services/player-refresh.service';
 import { jobCoordinator } from '../runtime/job-coordinator';
 import { log } from '../utils/logging';
 
-let caller = "ADMIN";
+let caller = 'ADMIN';
 
 function parseEventId(value: string): number | null {
   const eventId = Number(value);
@@ -336,12 +337,24 @@ export async function adminEventRoutes(app: FastifyInstance): Promise<void> {
           error: 'Event name, start and end are required',
         });
       }
+      const config = {
+        game: request.body.game ?? currentEvent.game,
+        eventType: request.body.eventType ?? currentEvent.eventType,
+        source: request.body.source ?? currentEvent.source,
+        gameMode: request.body.gameMode ?? currentEvent.gameMode,
+      };
+      if (!isSupportedEventConfig(config)) {
+        return reply.code(400).send({
+          error: 'Unsupported event configuration',
+        });
+      }
       try {
         const event = await updateScheduledEvent(eventId, {
           name,
           startsAt,
           endsAt,
           playerIds: request.body.playerIds,
+          ...config,
         });
         await loadLeaderboardFromDatabase();
         broadcastLiveUpdate('events-changed');
@@ -487,12 +500,24 @@ export async function adminEventRoutes(app: FastifyInstance): Promise<void> {
           error: 'Event name, start and end are required',
         });
       }
+      const config = {
+        game: request.body.game ?? DEFAULT_EVENT_CONFIG.game,
+        eventType: request.body.eventType ?? DEFAULT_EVENT_CONFIG.eventType,
+        source: request.body.source ?? DEFAULT_EVENT_CONFIG.source,
+        gameMode: request.body.gameMode ?? DEFAULT_EVENT_CONFIG.gameMode,
+      };
+      if (!isSupportedEventConfig(config)) {
+        return reply.code(400).send({
+          error: 'Unsupported event configuration',
+        });
+      }
       try {
         const event = await scheduleAdminEvent({
           name,
           startsAt,
           endsAt,
           playerIds: request.body.playerIds,
+          ...config,
         });
         await loadLeaderboardFromDatabase();
         broadcastLiveUpdate('events-changed');

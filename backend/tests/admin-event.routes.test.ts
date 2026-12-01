@@ -67,6 +67,10 @@ import { adminEventRoutes } from '../src/routes/admin-event.routes';
 const scheduledEvent: AdminEvent = {
   id: 1,
   name: 'September Event',
+  game: 'lol',
+  eventType: 'lp',
+  source: 'auto',
+  gameMode: 'ranked_solo',
   startsAt: '2026-09-05T18:00:00.000Z',
   endsAt: '2026-09-10T18:00:00.000Z',
   status: 'scheduled',
@@ -551,7 +555,11 @@ describe('admin event routes', () => {
         name: 'Updated Event',
         startsAt: updated.startsAt,
         endsAt: updated.endsAt,
-        playerIds: [secondPlayer.id],
+        playerIds: [11],
+        game: 'lol',
+        eventType: 'lp',
+        source: 'auto',
+        gameMode: 'ranked_solo',
       });
       expect(mocks.loadLeaderboardFromDatabase).toHaveBeenCalledTimes(1);
       expect(mocks.broadcastLiveUpdate).toHaveBeenCalledWith('events-changed');
@@ -707,7 +715,11 @@ describe('admin event routes', () => {
         name: 'September Event',
         startsAt: scheduledEvent.startsAt,
         endsAt: scheduledEvent.endsAt,
-        playerIds: [firstPlayer.id, secondPlayer.id],
+        playerIds: [10, 11],
+        game: 'lol',
+        eventType: 'lp',
+        source: 'auto',
+        gameMode: 'ranked_solo',
       });
       expect(mocks.loadLeaderboardFromDatabase).toHaveBeenCalledTimes(1);
       expect(mocks.broadcastLiveUpdate).toHaveBeenCalledWith('events-changed');
@@ -1028,6 +1040,79 @@ describe('admin event routes', () => {
       expect(response.json()).toEqual({
         error: 'Invalid request',
       });
+      expect(mocks.scheduleAdminEvent).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+  it('rejects unsupported event configurations', async () => {
+    const app = await createTestApp();
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/admin/events',
+        payload: {
+          name: 'League Event',
+          startsAt: scheduledEvent.startsAt,
+          endsAt: scheduledEvent.endsAt,
+          game: 'lol',
+          eventType: 'league',
+          source: 'auto',
+          gameMode: 'ranked_solo',
+        },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Unsupported event configuration',
+      });
+      expect(mocks.scheduleAdminEvent).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+  it('preserves event config when updating without config fields', async () => {
+    const app = await createTestApp();
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/admin/events/1',
+        payload: {
+          name: 'Updated Event',
+          startsAt: scheduledEvent.startsAt,
+          endsAt: scheduledEvent.endsAt,
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.updateScheduledEvent).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          game: scheduledEvent.game,
+          eventType: scheduledEvent.eventType,
+          source: scheduledEvent.source,
+          gameMode: scheduledEvent.gameMode,
+        }),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+  it('rejects Flex events until tracking is implemented', async () => {
+    const app = await createTestApp();
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/admin/events',
+        payload: {
+          name: 'Flex Event',
+          startsAt: scheduledEvent.startsAt,
+          endsAt: scheduledEvent.endsAt,
+          game: 'lol',
+          eventType: 'lp',
+          source: 'auto',
+          gameMode: 'ranked_flex',
+        },
+      });
+      expect(response.statusCode).toBe(400);
       expect(mocks.scheduleAdminEvent).not.toHaveBeenCalled();
     } finally {
       await app.close();

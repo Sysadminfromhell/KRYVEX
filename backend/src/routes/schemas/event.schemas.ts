@@ -36,6 +36,26 @@ export const eventScheduleBodySchema = {
       minLength: 1,
       maxLength: 200,
     },
+    game: {
+      type: 'string',
+      enum: ['lol', 'val', 'tft', 'rb6', 'cs2', 'cod', 'ow'],
+    },
+    eventType: {
+      type: 'string',
+      enum: ['lp', 'league'],
+    },
+    source: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 64,
+      pattern: '^[a-z][a-z0-9_]*$',
+    },
+    gameMode: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 64,
+      pattern: '^[a-z][a-z0-9_]*$',
+    },
     startsAt: {
       type: 'string',
       minLength: 1,
@@ -63,6 +83,10 @@ export const adminEventSchema = {
   required: [
     'id',
     'name',
+    'game',
+    'eventType',
+    'source',
+    'gameMode',
     'startsAt',
     'endsAt',
     'status',
@@ -73,6 +97,19 @@ export const adminEventSchema = {
   properties: {
     id: { type: 'number' },
     name: { type: 'string' },
+    game: {
+      type: 'string',
+    },
+    eventType: {
+      type: 'string',
+      enum: ['lp', 'league'],
+    },
+    source: {
+      type: 'string',
+    },
+    gameMode: {
+      type: 'string',
+    },
     startsAt: { type: 'string' },
     endsAt: { type: ['string', 'null'] },
     status: {

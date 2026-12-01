@@ -1,5 +1,15 @@
 import { db } from './client';
+import type { EventConfig, GameId, EventType } from '../domain/event-config';
 type EventStatus = 'draft' | 'scheduled' | 'active' | 'ended';
+export interface DbEvent extends EventConfig {
+  id: number;
+  name: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  status: EventStatus;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface DbEvent {
   id: number;
   name: string;
@@ -72,6 +82,10 @@ interface EventRow {
   status: EventStatus;
   created_at: Date;
   updated_at: Date;
+  game: GameId;
+  event_type: EventType;
+  source: string;
+  game_mode: string;
 }
 interface EventParticipantRow {
   id: string;
@@ -133,6 +147,10 @@ function mapEvent(row: EventRow): DbEvent {
     status: row.status,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
+    game: row.game,
+    eventType: row.event_type,
+    source: row.source,
+    gameMode: row.game_mode,
   };
 }
 function mapParticipant(row: EventParticipantRow): DbEventParticipant {
@@ -191,7 +209,11 @@ export async function getActiveEvent(): Promise<DbEvent | null> {
         ends_at,
         status,
         created_at,
-        updated_at
+        updated_at,
+        game,
+        event_type,
+        source,
+        game_mode,
       FROM events
       WHERE status = 'active'
       LIMIT 1
@@ -212,7 +234,11 @@ async function getEventById(eventId: number): Promise<DbEvent | null> {
         ends_at,
         status,
         created_at,
-        updated_at
+        updated_at,
+        game,
+        event_type,
+        source,
+        game_mode,
       FROM events
       WHERE id = $1
       LIMIT 1

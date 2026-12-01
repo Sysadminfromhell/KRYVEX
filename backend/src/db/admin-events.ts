@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { db } from './client';
-
+import type { EventConfig, GameId, EventType } from '../domain/event-config';
 type AdminEventStatus = 'draft' | 'scheduled' | 'active' | 'ended';
 export interface AdminEvent {
   id: number;
@@ -21,12 +21,26 @@ interface AdminEventRow {
   participant_count: string;
   created_at: Date;
   updated_at: Date;
+  game: GameId;
+  event_type: EventType;
+  source: string;
+  game_mode: string;
 }
-export interface ScheduleAdminEventInput {
+export interface ScheduleAdminEventInput extends EventConfig {
   name: string;
   startsAt: string;
   endsAt: string;
   playerIds?: number[];
+}
+export interface AdminEvent extends EventConfig {
+  id: number;
+  name: string;
+  startsAt: string;
+  endsAt: string | null;
+  status: AdminEventStatus;
+  participantCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 function isEventScheduleConflict(error: unknown): boolean {
   return (
@@ -57,25 +71,31 @@ export async function scheduleAdminEvent(input: ScheduleAdminEventInput): Promis
   const client = await db.connect();
   try {
     await client.query('BEGIN');
-    const result = await client.query<{
-      id: string;
-    }>(
+    const result = await client.query<{ id: string }>(
       `
-      INSERT INTO events (
-        name,
-        starts_at,
-        ends_at,
-        status
-      )
-      VALUES (
-        $1,
-        $2,
-        $3,
-        'scheduled'
-      )
-      RETURNING id
-      `,
-      [name, startsAt, endsAt],
+    INSERT INTO events (
+      name,
+      starts_at,
+      ends_at,
+      status,
+      game,
+      event_type,
+      source,
+      game_mode
+    )
+    VALUES (
+      $1,
+      $2,
+      $3,
+      'scheduled',
+      $4,
+      $5,
+      $6,
+      $7
+    )
+    RETURNING id
+    `,
+      [name, startsAt, endsAt, input.game, input.eventType, input.source, input.gameMode],
     );
     const eventId = Number(result.rows[0].id);
     let selectedPlayerIds = input.playerIds;
@@ -131,23 +151,27 @@ export async function updateScheduledEvent(
   const client = await db.connect();
   try {
     await client.query('BEGIN');
-    const result = await client.query<{
-      id: string;
-    }>(
+
+    const result = await client.query<{ id: string }>(
       `
       UPDATE events
       SET
         name = $2,
         starts_at = $3,
         ends_at = $4,
+        game = $5,
+        event_type = $6,
+        source = $7,
+        game_mode = $8,
         updated_at = NOW()
       WHERE
         id = $1
         AND status = 'scheduled'
       RETURNING id
       `,
-      [eventId, name, startsAt, endsAt],
+      [eventId, name, startsAt, endsAt, input.game, input.eventType, input.source, input.gameMode],
     );
+
     if (result.rows.length === 0) {
       throw new Error('SCHEDULED_EVENT_NOT_FOUND');
     }
@@ -197,6 +221,10 @@ function mapAdminEvent(row: AdminEventRow): AdminEvent {
     participantCount: Number(row.participant_count),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
+    game: row.game,
+    eventType: row.event_type,
+    source: row.source,
+    gameMode: row.game_mode,
   };
 }
 export async function getAdminEvents(): Promise<AdminEvent[]> {
@@ -205,6 +233,10 @@ export async function getAdminEvents(): Promise<AdminEvent[]> {
     SELECT
       e.id,
       e.name,
+      e.game,
+      e.event_type,
+      e.source,
+      e.game_mode,
       e.starts_at,
       e.ends_at,
       e.status,
