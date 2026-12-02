@@ -3,7 +3,17 @@ import { leaderboardPlayerIdentitySchema, leaderboardRankSchema } from './leader
 export const eventHistorySummarySchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['id', 'name', 'startsAt', 'endsAt', 'participantCount'],
+  required: [
+    'id',
+    'name',
+    'startsAt',
+    'endsAt',
+    'game',
+    'eventType',
+    'source',
+    'gameMode',
+    'participantCount',
+  ],
   properties: {
     id: {
       type: 'number',
@@ -11,6 +21,16 @@ export const eventHistorySummarySchema = {
     name: {
       type: 'string',
     },
+    game: {
+      type: 'string',
+      enum: ['lol', 'val', 'tft', 'rb6', 'cs2', 'cod', 'ow'],
+    },
+    eventType: {
+      type: 'string',
+      enum: ['lp', 'league'],
+    },
+    source: { type: 'string' },
+    gameMode: { type: 'string' },
     startsAt: {
       type: 'string',
     },
@@ -25,7 +45,7 @@ export const eventHistorySummarySchema = {
 export const eventHistoryStandingSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['player', 'start', 'final', 'penalty', 'lpGain', 'record'],
+  required: ['player', 'start', 'final', 'penalty', 'lpGain', 'leaguePoints', 'winRate', 'record'],
   properties: {
     player: leaderboardPlayerIdentitySchema,
     start: leaderboardRankSchema,
@@ -45,6 +65,15 @@ export const eventHistoryStandingSchema = {
     },
     lpGain: {
       type: 'number',
+    },
+    leaguePoints: {
+      type: 'integer',
+      minimum: 0,
+    },
+    winRate: {
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
     },
     record: {
       type: 'object',

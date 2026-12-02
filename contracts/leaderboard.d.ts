@@ -41,6 +41,8 @@ export interface LeaderboardPlayer {
     reason: string | null;
   };
   lpGain: number;
+  leaguePoints: number;
+  winRate: number;
   record: {
     wins: number;
     losses: number;
@@ -76,6 +78,9 @@ export interface LeaderboardResponse {
     startsAt: string | null;
     endsAt: string | null;
     status: LeaderboardEventStatus | null;
+    eventType: 'lp' | 'league' | null;
+    game: string | null;
+    gameMode: string | null;
   };
   totalPlayers: number;
   loadedPlayers: number;

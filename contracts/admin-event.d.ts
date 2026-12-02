@@ -2,6 +2,10 @@ export type AdminEventStatus = 'draft' | 'scheduled' | 'active' | 'ended';
 export interface AdminEvent {
   id: number;
   name: string;
+  game: 'lol' | 'val' | 'tft' | 'rb6' | 'cs2' | 'cod' | 'ow';
+  eventType: 'lp' | 'league';
+  source: string;
+  gameMode: string;
   startsAt: string;
   endsAt: string | null;
   status: AdminEventStatus;

@@ -10,15 +10,6 @@ export interface DbEvent extends EventConfig {
   createdAt: string;
   updatedAt: string;
 }
-export interface DbEvent {
-  id: number;
-  name: string;
-  startsAt: string | null;
-  endsAt: string | null;
-  status: EventStatus;
-  createdAt: string;
-  updatedAt: string;
-}
 export interface DbEventParticipant {
   id: number;
   eventId: number;
@@ -213,7 +204,7 @@ export async function getActiveEvent(): Promise<DbEvent | null> {
         game,
         event_type,
         source,
-        game_mode,
+        game_mode
       FROM events
       WHERE status = 'active'
       LIMIT 1
@@ -238,7 +229,7 @@ async function getEventById(eventId: number): Promise<DbEvent | null> {
         game,
         event_type,
         source,
-        game_mode,
+        game_mode
       FROM events
       WHERE id = $1
       LIMIT 1

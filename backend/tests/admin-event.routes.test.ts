@@ -1045,7 +1045,13 @@ describe('admin event routes', () => {
       await app.close();
     }
   });
-  it('rejects unsupported event configurations', async () => {
+  it('creates League events for LoL Solo/Duo', async () => {
+    const leagueEvent = {
+      ...scheduledEvent,
+      name: 'League Event',
+      eventType: 'league' as const,
+    };
+    mocks.scheduleAdminEvent.mockResolvedValue(leagueEvent);
     const app = await createTestApp();
     try {
       const response = await app.inject({
@@ -1061,15 +1067,63 @@ describe('admin event routes', () => {
           gameMode: 'ranked_solo',
         },
       });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({
-        error: 'Unsupported event configuration',
+      expect(response.statusCode).toBe(201);
+      expect(mocks.scheduleAdminEvent).toHaveBeenCalledWith({
+        name: 'League Event',
+        startsAt: scheduledEvent.startsAt,
+        endsAt: scheduledEvent.endsAt,
+        playerIds: undefined,
+        game: 'lol',
+        eventType: 'league',
+        source: 'auto',
+        gameMode: 'ranked_solo',
       });
-      expect(mocks.scheduleAdminEvent).not.toHaveBeenCalled();
+      expect(response.json()).toEqual({
+        ok: true,
+        event: leagueEvent,
+      });
     } finally {
       await app.close();
     }
   });
+  it('updates a scheduled event to League scoring', async () => {
+    const leagueEvent = {
+      ...scheduledEvent,
+      eventType: 'league' as const,
+    };
+    mocks.updateScheduledEvent.mockResolvedValue(leagueEvent);
+    const app = await createTestApp();
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/admin/events/1',
+        payload: {
+          name: scheduledEvent.name,
+          startsAt: scheduledEvent.startsAt,
+          endsAt: scheduledEvent.endsAt,
+          eventType: 'league',
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.updateScheduledEvent).toHaveBeenCalledWith(1, {
+        name: scheduledEvent.name,
+        startsAt: scheduledEvent.startsAt,
+        endsAt: scheduledEvent.endsAt,
+        playerIds: undefined,
+        game: 'lol',
+        eventType: 'league',
+        source: 'auto',
+        gameMode: 'ranked_solo',
+      });
+      expect(response.json()).toEqual({
+        ok: true,
+        event: leagueEvent,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('preserves event config when updating without config fields', async () => {
     const app = await createTestApp();
     try {
@@ -1107,7 +1161,7 @@ describe('admin event routes', () => {
           startsAt: scheduledEvent.startsAt,
           endsAt: scheduledEvent.endsAt,
           game: 'lol',
-          eventType: 'lp',
+          eventType: 'league',
           source: 'auto',
           gameMode: 'ranked_flex',
         },

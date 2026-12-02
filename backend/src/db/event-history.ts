@@ -1,4 +1,5 @@
 import { db } from './client';
+import type { EventType, GameId } from '../domain/event-config';
 
 export interface DbEventHistorySummary {
   id: number;
@@ -6,6 +7,10 @@ export interface DbEventHistorySummary {
   startsAt: string;
   endsAt: string;
   participantCount: number;
+  game: GameId;
+  eventType: EventType;
+  source: string;
+  gameMode: string;
 }
 export interface DbEventHistoryStanding {
   playerId: number;
@@ -32,6 +37,10 @@ export interface DbEventHistoryStanding {
 interface EventHistorySummaryRow {
   id: string;
   name: string;
+  game: GameId;
+  event_type: EventType;
+  source: string;
+  game_mode: string;
   starts_at: Date | null;
   ends_at: Date | null;
   participant_count: string;
@@ -66,6 +75,10 @@ function mapEventSummary(row: EventHistorySummaryRow): DbEventHistorySummary {
   return {
     id: Number(row.id),
     name: row.name,
+    game: row.game,
+    eventType: row.event_type,
+    source: row.source,
+    gameMode: row.game_mode,
     startsAt: row.starts_at.toISOString(),
     endsAt: row.ends_at.toISOString(),
     participantCount: Number(row.participant_count),
@@ -77,6 +90,10 @@ export async function getEndedEventHistory(): Promise<DbEventHistorySummary[]> {
       SELECT
         e.id,
         e.name,
+        e.game,
+        e.event_type,
+        e.source,
+        e.game_mode,
         e.starts_at,
         e.ends_at,
         COUNT(ep.id)::TEXT AS participant_count
@@ -87,6 +104,10 @@ export async function getEndedEventHistory(): Promise<DbEventHistorySummary[]> {
       GROUP BY
         e.id,
         e.name,
+        e.game,
+        e.event_type,
+        e.source,
+        e.game_mode,
         e.starts_at,
         e.ends_at
       ORDER BY
@@ -148,9 +169,17 @@ export async function getEndedEventHistoryStandings(
         ep.end_rank_score,
         ep.lp_penalty,
         ep.penalty_reason,
-        COUNT(em.id)::TEXT AS games,
-        COUNT(em.id) FILTER (WHERE em.result = 'WIN')::TEXT AS wins,
-        COUNT(em.id) FILTER (WHERE em.result = 'LOSE')::TEXT AS losses
+        COUNT(em.id) FILTER (
+          WHERE em.is_remake = FALSE
+        )::TEXT AS games,
+        COUNT(em.id) FILTER (
+          WHERE em.result = 'WIN'
+            AND em.is_remake = FALSE
+        )::TEXT AS wins,
+        COUNT(em.id) FILTER (
+          WHERE em.result = 'LOSE'
+            AND em.is_remake = FALSE
+        )::TEXT AS losses
       FROM event_participants ep
       JOIN events e
         ON e.id = ep.event_id

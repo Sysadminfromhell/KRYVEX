@@ -14,13 +14,13 @@ describe('Game Registry', () => {
   it('accepts the existing LoL configuration', () => {
     expect(isSupportedEventConfig(DEFAULT_EVENT_CONFIG)).toBe(true);
   });
-  it('rejects unfinished scoring types', () => {
+  it('supports League events for LoL Solo/Duo', () => {
     expect(
       isSupportedEventConfig({
         ...DEFAULT_EVENT_CONFIG,
         eventType: 'league',
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
   it('rejects unfinished game modes', () => {
     expect(
@@ -40,4 +40,3 @@ describe('Game Registry', () => {
     ).toBe(false);
   });
 });
- 

@@ -51,6 +51,9 @@ import { publicRoutes } from '../src/routes/public.routes';
 const event = {
   id: 42,
   name: 'September Event',
+  eventType: 'lp',
+  game: 'lol',
+  gameMode: 'ranked_solo',
   startsAt: '2026-09-01T18:00:00.000Z',
   endsAt: '2026-09-05T18:00:00.000Z',
   status: 'active',
@@ -83,6 +86,8 @@ const firstPlayer = {
     reason: null,
   },
   lpGain: 125,
+  leaguePoints: 3,
+  winRate: 0.75,
   record: {
     wins: 3,
     losses: 1,
@@ -185,6 +190,10 @@ describe('public routes', () => {
         {
           id: 42,
           name: 'September Event',
+          game: 'lol',
+          eventType: 'lp',
+          source: 'auto',
+          gameMode: 'ranked_solo',
           startsAt: '2026-09-01T18:00:00.000Z',
           endsAt: '2026-09-05T18:00:00.000Z',
           participantCount: 8,
@@ -204,6 +213,10 @@ describe('public routes', () => {
           {
             id: 42,
             name: 'September Event',
+            game: 'lol',
+            eventType: 'lp',
+            source: 'auto',
+            gameMode: 'ranked_solo',
             startsAt: '2026-09-01T18:00:00.000Z',
             endsAt: '2026-09-05T18:00:00.000Z',
             participantCount: 8,
@@ -219,6 +232,10 @@ describe('public routes', () => {
       event: {
         id: 42,
         name: 'September Event',
+        game: 'lol',
+        eventType: 'lp',
+        source: 'auto',
+        gameMode: 'ranked_solo',
         startsAt: '2026-09-01T18:00:00.000Z',
         endsAt: '2026-09-05T18:00:00.000Z',
         participantCount: 1,
@@ -233,6 +250,8 @@ describe('public routes', () => {
             reason: null,
           },
           lpGain: 125,
+          leaguePoints: 8,
+          winRate: 8 / 12,
           record: firstPlayer.record,
         },
       ],
@@ -249,6 +268,10 @@ describe('public routes', () => {
         event: {
           id: 42,
           name: 'September Event',
+          game: 'lol',
+          eventType: 'lp',
+          source: 'auto',
+          gameMode: 'ranked_solo',
           startsAt: '2026-09-01T18:00:00.000Z',
           endsAt: '2026-09-05T18:00:00.000Z',
           participantCount: 1,
@@ -263,6 +286,8 @@ describe('public routes', () => {
               reason: null,
             },
             lpGain: 125,
+            leaguePoints: 8,
+            winRate: 8 / 12,
             record: firstPlayer.record,
           },
         ],
@@ -442,6 +467,9 @@ describe('public routes', () => {
           startsAt: null,
           endsAt: null,
           status: null,
+          eventType: null,
+          game: null,
+          gameMode: null,
         },
         totalPlayers: 0,
         loadedPlayers: 0,
@@ -480,6 +508,11 @@ describe('public routes', () => {
         lastUpdated: '2026-09-02T22:00:00.000Z',
         highlights,
         players: [secondPlayer, firstPlayer],
+      });
+      expect(response.json().players[0]).toMatchObject({
+        lpGain: 125,
+        leaguePoints: 3,
+        winRate: 0.75,
       });
     } finally {
       await app.close();

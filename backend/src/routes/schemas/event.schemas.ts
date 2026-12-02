@@ -99,6 +99,7 @@ export const adminEventSchema = {
     name: { type: 'string' },
     game: {
       type: 'string',
+      enum: ['lol', 'val', 'tft', 'rb6', 'cs2', 'cod', 'ow'],
     },
     eventType: {
       type: 'string',

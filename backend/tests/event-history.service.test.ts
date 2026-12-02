@@ -20,6 +20,10 @@ import {
 const event = {
   id: 42,
   name: 'September Event',
+  game: 'lol',
+  eventType: 'lp',
+  source: 'auto',
+  gameMode: 'ranked_solo',
   startsAt: '2026-09-01T18:00:00.000Z',
   endsAt: '2026-09-05T18:00:00.000Z',
   participantCount: 3,
@@ -160,12 +164,55 @@ describe('event history service', () => {
     const result = await getPublicEventHistoryDetails(42);
     expect(result?.standings[0]).toMatchObject({
       lpGain: 100,
+      leaguePoints: 8,
+      winRate: expect.closeTo(8 / 12, 10),
       penalty: {
         lp: 25,
         reason: 'Manual penalty',
       },
     });
   });
+  it('sorts League history by points and win rate', async () => {
+    mocks.getEndedEventHistoryEvent.mockResolvedValue({
+      ...event,
+      eventType: 'league',
+    });
+    mocks.getEndedEventHistoryStandings.mockResolvedValue([
+      createStanding({
+        playerId: 1,
+        gameName: 'Alpha',
+        wins: 5,
+        losses: 5,
+        games: 10,
+        finalRankScore: 2800,
+      }),
+      createStanding({
+        playerId: 2,
+        gameName: 'Bravo',
+        wins: 5,
+        losses: 2,
+        games: 7,
+        finalRankScore: 2500,
+      }),
+      createStanding({
+        playerId: 3,
+        gameName: 'Charlie',
+        wins: 6,
+        losses: 8,
+        games: 14,
+        finalRankScore: 2450,
+      }),
+    ]);
+    const result = await getPublicEventHistoryDetails(42);
+    expect(result?.standings.map((standing) => standing.player.gameName)).toEqual([
+      'Charlie',
+      'Bravo',
+      'Alpha',
+    ]);
+    expect(result?.standings[0].leaguePoints).toBe(6);
+    expect(result?.standings[1].winRate).toBeCloseTo(5 / 7);
+  });
+
   it('allows final ranks without divisions', async () => {
     mocks.getEndedEventHistoryEvent.mockResolvedValue(event);
     mocks.getEndedEventHistoryStandings.mockResolvedValue([

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Player } from '../src/db/players';
 import type { DbEvent } from '../src/db/events';
 import type { AdminEvent } from '../src/db/admin-events';
+import { DEFAULT_EVENT_CONFIG } from '../src/domain/game-registry';
 
 const mocks = vi.hoisted(() => ({
   getPlayers: vi.fn(),
@@ -75,6 +76,7 @@ const players: Player[] = [
   },
 ];
 const expiredActiveEvent: DbEvent = {
+  ...DEFAULT_EVENT_CONFIG,
   id: 1,
   name: 'Event One',
   startsAt: '2026-09-01T18:00:00.000Z',
@@ -84,6 +86,7 @@ const expiredActiveEvent: DbEvent = {
   updatedAt: '2026-09-01T18:00:00.000Z',
 };
 const dueScheduledEvent: AdminEvent = {
+  ...DEFAULT_EVENT_CONFIG,
   id: 2,
   name: 'Event Two',
   startsAt: '2026-09-02T20:00:00.000Z',
@@ -94,6 +97,7 @@ const dueScheduledEvent: AdminEvent = {
   updatedAt: '2026-09-01T00:00:00.000Z',
 };
 const endedEvent: AdminEvent = {
+  ...DEFAULT_EVENT_CONFIG,
   id: 1,
   name: 'Event One',
   startsAt: '2026-09-01T18:00:00.000Z',

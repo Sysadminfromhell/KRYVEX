@@ -89,6 +89,8 @@ const leaderboardPlayerSchema = {
     'current',
     'penalty',
     'lpGain',
+    'leaguePoints',
+    'winRate',
     'record',
     'rankMovement',
     'recentMatches',
@@ -112,6 +114,15 @@ const leaderboardPlayerSchema = {
       },
     },
     lpGain: { type: 'number' },
+    leaguePoints: {
+      type: 'integer',
+      minimum: 0,
+    },
+    winRate: {
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+    },
     record: {
       type: 'object',
       additionalProperties: false,
@@ -179,12 +190,22 @@ export const leaderboardResponseSchema = {
     event: {
       type: 'object',
       additionalProperties: false,
-      required: ['id', 'name', 'startsAt', 'endsAt', 'status'],
+      required: ['id', 'name', 'startsAt', 'endsAt', 'status', 'eventType', 'game', 'gameMode'],
       properties: {
         id: {
           type: ['number', 'null'],
         },
         name: {
+          type: ['string', 'null'],
+        },
+        eventType: {
+          type: ['string', 'null'],
+          enum: ['lp', 'league', null],
+        },
+        game: {
+          type: ['string', 'null'],
+        },
+        gameMode: {
           type: ['string', 'null'],
         },
         startsAt: {

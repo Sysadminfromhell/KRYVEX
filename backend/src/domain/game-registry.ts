@@ -51,7 +51,6 @@ export const GAME_REGISTRY: Record<GameId, GameDefinition> = {
     modes: ['ranked', 'warzone'],
   },
 };
-
 export const DEFAULT_EVENT_CONFIG: EventConfig = {
   game: 'lol',
   eventType: 'lp',
@@ -74,7 +73,7 @@ export function isSupportedEventConfig(config: EventConfig): boolean {
   // only the existing LoL Solo/Duo configuration is supported.
   return (
     config.game === 'lol' &&
-    config.eventType === 'lp' &&
+    (config.eventType === 'lp' || config.eventType === 'league') &&
     config.source === 'auto' &&
     config.gameMode === 'ranked_solo'
   );

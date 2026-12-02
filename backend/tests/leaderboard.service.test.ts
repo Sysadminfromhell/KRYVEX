@@ -43,6 +43,10 @@ const event: DbEvent = {
   status: 'active',
   createdAt: '2026-09-01T00:00:00.000Z',
   updatedAt: '2026-09-01T18:00:00.000Z',
+  game: 'lol',
+  eventType: 'lp',
+  source: 'auto',
+  gameMode: 'ranked_solo',
 };
 
 function createRow(overrides: Partial<EventLeaderboardDbPlayer> = {}): EventLeaderboardDbPlayer {
@@ -114,7 +118,6 @@ function createStats(overrides: Partial<DbEventMatchStats> = {}): DbEventMatchSt
     ...overrides,
   };
 }
-
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.getDisplayEvent.mockResolvedValue(null);
@@ -217,6 +220,8 @@ describe('leaderboard service', () => {
         },
       ],
     });
+    expect(player?.leaguePoints).toBe(2);
+    expect(player?.winRate).toBeCloseTo(2 / 3, 10);
   });
   it('exposes inferred remakes in recent matches', async () => {
     const row = createRow();

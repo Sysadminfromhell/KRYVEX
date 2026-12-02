@@ -11,6 +11,8 @@ import {
 } from '../db/event-leaderboard';
 import { broadcastLiveUpdate } from './live-update.service';
 import { hasLeaderboardPlayerChanged } from './leaderboard-change';
+import { compareEventStandings, calculateEventScore } from '../domain/event-scoring';
+import type { EventType } from '../domain/event-config';
 
 interface ApiEventMatch {
   id: string;
@@ -55,6 +57,8 @@ interface LeaderboardPlayer {
     reason: string | null;
   };
   lpGain: number;
+  leaguePoints: number;
+  winRate: number;
   record: {
     wins: number;
     losses: number;
@@ -129,6 +133,13 @@ async function buildLeaderboardPlayer(
       };
   const eventWins = matchStats.wins;
   const eventLosses = matchStats.losses;
+  const scoring = calculateEventScore({
+    wins: eventWins,
+    losses: eventLosses,
+    startRankScore: row.startRankScore,
+    currentRankScore: row.currentRankScore,
+    lpPenalty: row.lpPenalty,
+  });
   const recentMatches: ApiEventMatch[] = recentMatchesSource.map((match) => ({
     id: match.providerMatchId,
     createdAt: match.gameCreatedAt,
@@ -173,7 +184,9 @@ async function buildLeaderboardPlayer(
         lp: row.lpPenalty,
         reason: row.penaltyReason,
       },
-      lpGain: row.currentRankScore - row.startRankScore - row.lpPenalty,
+      lpGain: scoring.lpGain,
+      leaguePoints: scoring.leaguePoints,
+      winRate: scoring.winRate,
       record: {
         wins: eventWins,
         losses: eventLosses,
@@ -216,7 +229,10 @@ function applyRankMovement(
 }
 export async function loadLeaderboardFromDatabase(): Promise<void> {
   const previousEventId = displayEvent?.id ?? null;
-  const previousLeaderboard = sortLeaderboardPlayers([...leaderboardCache.values()]);
+  const previousLeaderboard = sortLeaderboardPlayers(
+    [...leaderboardCache.values()],
+    displayEvent?.eventType ?? 'lp',
+  );
   const previousPositions = getLeaderboardPositions(previousLeaderboard);
   const nextDisplayEvent = await getDisplayEvent();
   if (!nextDisplayEvent) {
@@ -238,7 +254,10 @@ export async function loadLeaderboardFromDatabase(): Promise<void> {
     nextCache.set(row.playerId, built.player);
     nextStatsCache.set(row.playerId, built.stats);
   }
-  const nextLeaderboard = sortLeaderboardPlayers([...nextCache.values()]);
+  const nextLeaderboard = sortLeaderboardPlayers(
+    [...nextCache.values()],
+    nextDisplayEvent.eventType,
+  );
   applyRankMovement(previousPositions, nextLeaderboard, eventChanged);
   displayEvent = nextDisplayEvent;
   totalEventPlayers = rows.length;
@@ -264,7 +283,10 @@ export async function refreshLeaderboardPlayer(eventId: number, playerId: number
     await loadLeaderboardFromDatabase();
     return;
   }
-  const previousLeaderboard = sortLeaderboardPlayers([...leaderboardCache.values()]);
+  const previousLeaderboard = sortLeaderboardPlayers(
+    [...leaderboardCache.values()],
+    displayEvent.eventType,
+  );
   const previousPositions = getLeaderboardPositions(previousLeaderboard);
   const previousPlayer = leaderboardCache.get(playerId);
   const previousStats = eventStatsCache.get(playerId);
@@ -274,7 +296,7 @@ export async function refreshLeaderboardPlayer(eventId: number, playerId: number
     hasLeaderboardPlayerChanged(previousPlayer, built.player, previousStats, built.stats);
   const nextCache = new Map(leaderboardCache);
   nextCache.set(playerId, built.player);
-  const nextLeaderboard = sortLeaderboardPlayers([...nextCache.values()]);
+  const nextLeaderboard = sortLeaderboardPlayers([...nextCache.values()], displayEvent.eventType);
   applyRankMovement(previousPositions, nextLeaderboard);
   leaderboardCache.clear();
   for (const [cachedPlayerId, player] of nextCache) {
@@ -294,19 +316,27 @@ export async function refreshLeaderboardPlayer(eventId: number, playerId: number
     });
   }
 }
-function sortLeaderboardPlayers(players: LeaderboardPlayer[]): LeaderboardPlayer[] {
+function sortLeaderboardPlayers(
+  players: LeaderboardPlayer[],
+  eventType: EventType,
+): LeaderboardPlayer[] {
   return players.sort((a, b) => {
-    if (b.lpGain !== a.lpGain) {
-      return b.lpGain - a.lpGain;
-    }
-    if (b.current.score !== a.current.score) {
-      return b.current.score - a.current.score;
-    }
-    return a.player.gameName.localeCompare(b.player.gameName);
+    const toStanding = (player: LeaderboardPlayer) => ({
+      name: player.player.gameName,
+      currentRankScore: player.current.score,
+      score: calculateEventScore({
+        wins: player.record.wins,
+        losses: player.record.losses,
+        startRankScore: player.start.score,
+        currentRankScore: player.current.score,
+        lpPenalty: player.penalty.lp,
+      }),
+    });
+    return compareEventStandings(eventType, toStanding(a), toStanding(b));
   });
 }
 export function getLeaderboard(): LeaderboardPlayer[] {
-  return sortLeaderboardPlayers([...leaderboardCache.values()]);
+  return sortLeaderboardPlayers([...leaderboardCache.values()], displayEvent?.eventType ?? 'lp');
 }
 function createHighlight(player: LeaderboardPlayer, value: number): LeaderboardHighlight {
   return {
