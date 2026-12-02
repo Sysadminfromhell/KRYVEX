@@ -115,6 +115,11 @@ function EventHistoryPage() {
                   <div>
                     <strong>{event.name}</strong>
                     <span>
+                      {event.eventType === 'league' ? 'League Event' : 'LP Gain Event'}
+                      {' · '}
+                      {event.game === 'lol' ? 'League of Legends' : event.game.toUpperCase()}
+                    </span>
+                    <span>
                       {formatEventDate(event.startsAt)} – {formatEventDate(event.endsAt)}
                     </span>
                   </div>

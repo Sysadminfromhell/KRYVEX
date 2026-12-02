@@ -3428,6 +3428,23 @@ a.social-link.twitch:hover {
   text-align: right;
   white-space: nowrap;
 }
+.event-history-gain strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 900;
+}
+.event-history-secondary-score {
+  display: block;
+  margin-top: 4px;
+  color: #747b90;
+  font-size: 11px;
+  font-weight: 500;
+}
+.event-history-winrate {
+  color: #b8a4df !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+}
 .event-history-penalty {
   min-width: 0;
 }
@@ -4753,4 +4770,11 @@ a.social-link.twitch:hover {
     margin-top: 34px;
     font-size: 19px;
   }
+}
+.league-lp-secondary {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  font-weight: 400;
+  opacity: 0.7;
 }

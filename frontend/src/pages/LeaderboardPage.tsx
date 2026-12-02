@@ -127,13 +127,6 @@ function formatPosition(position: string): string {
       return position.toUpperCase();
   }
 }
-function getWinRate(wins: number, losses: number): number {
-  const games = wins + losses;
-  if (games === 0) {
-    return 0;
-  }
-  return Math.round((wins / games) * 100);
-}
 function formatUpdatedAgo(lastUpdated: string, now: number): string {
   const updated = new Date(lastUpdated).getTime();
   if (!Number.isFinite(updated)) {
@@ -218,6 +211,7 @@ function PodiumCard({
   player,
   place,
   now,
+  isLeagueEvent,
   championIcons,
   onMatchHover,
   onMatchLeave,
@@ -225,11 +219,12 @@ function PodiumCard({
   player: LeaderboardPlayer;
   place: 1 | 2 | 3;
   now: number;
+  isLeagueEvent: boolean;
   championIcons: Map<number, string>;
   onMatchHover: (playerId: number, matchId: string, target: HTMLElement) => void;
   onMatchLeave: () => void;
 }) {
-  const winRate = getWinRate(player.record.wins, player.record.losses);
+  const winRate = Math.round(player.winRate * 100);
   return (
     <div className={`podium-slot podium-place-${place}`} data-player-id={player.player.id}>
       <article className="podium-card">
@@ -267,12 +262,26 @@ function PodiumCard({
           </div>
         </div>
         <div
-          className={`podium-gain ${player.lpGain >= 0 ? 'positive' : 'negative'}`}
+          className={`podium-gain ${isLeagueEvent || player.lpGain >= 0 ? 'positive' : 'negative'}`}
           data-animate-lp
         >
-          {player.lpGain >= 0 ? '+' : ''}
-          {player.lpGain} LP
+          {isLeagueEvent ? (
+            <>{player.leaguePoints} Points</>
+          ) : (
+            <>
+              {player.lpGain >= 0 ? '+' : ''}
+              {player.lpGain} LP
+            </>
+          )}
         </div>
+        {isLeagueEvent && (
+          <div className="podium-record">
+            <span>
+              LP Change: {player.lpGain >= 0 ? '+' : ''}
+              {player.lpGain} LP
+            </span>
+          </div>
+        )}
         {player.penalty.lp > 0 && (
           <div className="podium-penalty" title={player.penalty.reason ?? undefined}>
             <strong>Penalty -{player.penalty.lp} LP</strong>
@@ -803,10 +812,15 @@ function LeaderboardPage() {
   }, []);
 
   const players = useMemo(() => leaderboard?.players ?? [], [leaderboard]);
+  const isLeagueEvent = leaderboard?.event.eventType === 'league';
   const totalMatches = players.reduce((total, player) => total + player.record.games, 0);
   const averageLpGain =
     players.length > 0
       ? Math.round(players.reduce((total, player) => total + player.lpGain, 0) / players.length)
+      : 0;
+  const averageLeaguePoints =
+    players.length > 0
+      ? players.reduce((total, player) => total + player.leaguePoints, 0) / players.length
       : 0;
   const remainingPlayers = players.slice(3);
   const lastUpdateText =
@@ -871,22 +885,22 @@ function LeaderboardPage() {
             <KryvexBrand iconOnly />
             <div className="kryvex-leaderboard-details">
               <span className="eyebrow">CURRENT EVENT</span>
-            <h1>{leaderboard?.event.name ?? 'Leaderboard'}</h1>
-            <div className="event-window">
-              <div className="event-window-item">
-                <span className="event-window-label">Event Start</span>
-                <strong className="event-window-value">
-                  {formatEventDate(leaderboard?.event.startsAt ?? null)}
-                </strong>
+              <h1>{leaderboard?.event.name ?? 'Leaderboard'}</h1>
+              <div className="event-window">
+                <div className="event-window-item">
+                  <span className="event-window-label">Event Start</span>
+                  <strong className="event-window-value">
+                    {formatEventDate(leaderboard?.event.startsAt ?? null)}
+                  </strong>
+                </div>
+                <span className="event-separator">•</span>
+                <div className="event-window-item">
+                  <span className="event-window-label">Event End</span>
+                  <strong className="event-window-value">
+                    {formatEventDate(leaderboard?.event.endsAt ?? null)}
+                  </strong>
+                </div>
               </div>
-              <span className="event-separator">•</span>
-              <div className="event-window-item">
-                <span className="event-window-label">Event End</span>
-                <strong className="event-window-value">
-                  {formatEventDate(leaderboard?.event.endsAt ?? null)}
-                </strong>
-              </div>
-            </div>
             </div>
           </div>
           <div
@@ -939,12 +953,18 @@ function LeaderboardPage() {
                 <span>Matches Played</span>
                 <strong>{totalMatches}</strong>
               </div>
+
               <div className="event-summary-item">
-                <span>Average LP Gain</span>
-                <strong className={averageLpGain >= 0 ? 'positive' : 'negative'}>
-                  {averageLpGain >= 0 ? '+' : ''}
-                  {averageLpGain} LP
-                </strong>
+                <span>{isLeagueEvent ? 'Average League Points' : 'Average LP Gain'}</span>
+
+                {isLeagueEvent ? (
+                  <strong className="positive">{averageLeaguePoints.toFixed(1)} Points</strong>
+                ) : (
+                  <strong className={averageLpGain >= 0 ? 'positive' : 'negative'}>
+                    {averageLpGain >= 0 ? '+' : ''}
+                    {averageLpGain} LP
+                  </strong>
+                )}
               </div>
               <div className="event-summary-item">
                 <span>Last Update</span>
@@ -962,6 +982,7 @@ function LeaderboardPage() {
                     player={players[1]}
                     place={2}
                     now={now}
+                    isLeagueEvent={isLeagueEvent}
                     championIcons={championIcons}
                     onMatchHover={handleMatchHover}
                     onMatchLeave={handleMatchLeave}
@@ -972,6 +993,7 @@ function LeaderboardPage() {
                     player={players[0]}
                     place={1}
                     now={now}
+                    isLeagueEvent={isLeagueEvent}
                     championIcons={championIcons}
                     onMatchHover={handleMatchHover}
                     onMatchLeave={handleMatchLeave}
@@ -982,6 +1004,7 @@ function LeaderboardPage() {
                     player={players[2]}
                     place={3}
                     now={now}
+                    isLeagueEvent={isLeagueEvent}
                     championIcons={championIcons}
                     onMatchHover={handleMatchHover}
                     onMatchLeave={handleMatchLeave}
@@ -1025,12 +1048,12 @@ function LeaderboardPage() {
               <div>Player</div>
               <div>Start</div>
               <div>Current</div>
-              <div>LP Gain</div>
+              <div>{isLeagueEvent ? 'League Points' : 'LP Gain'}</div>
               <div>W / L</div>
               <div>WR</div>
             </div>
             {remainingPlayers.map((player, index) => {
-              const winRate = getWinRate(player.record.wins, player.record.losses);
+              const winRate = Math.round(player.winRate * 100);
               const playerUpdatedMs = new Date(player.lastUpdated).getTime();
               const isStale = Number.isFinite(playerUpdatedMs) && now - playerUpdatedMs > 180_000;
               return (
@@ -1125,11 +1148,25 @@ function LeaderboardPage() {
                     </div>
                     <div className="gain-stack">
                       <div
-                        className={`gain-cell ${player.lpGain >= 0 ? 'positive' : 'negative'}`}
+                        className={`gain-cell ${
+                          isLeagueEvent || player.lpGain >= 0 ? 'positive' : 'negative'
+                        }`}
                         data-animate-lp
                       >
-                        {player.lpGain >= 0 ? '+' : ''}
-                        {player.lpGain} LP
+                        {isLeagueEvent ? (
+                          <>
+                            <strong>{player.leaguePoints} Points</strong>
+                            <span className="league-lp-secondary">
+                              {player.lpGain >= 0 ? '+' : ''}
+                              {player.lpGain} LP
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            {player.lpGain >= 0 ? '+' : ''}
+                            {player.lpGain} LP
+                          </>
+                        )}
                       </div>
                       {player.penalty.lp > 0 && (
                         <div className="penalty-display" title={player.penalty.reason ?? undefined}>
@@ -1230,7 +1267,11 @@ function LeaderboardPage() {
           </section>
         )}
         <footer>
-          <div>Rankings are based on LP gained since the event started.</div>
+          <div>
+            {isLeagueEvent
+              ? 'Rankings are based on league points, with win rate as the tie-breaker.'
+              : 'Rankings are based on LP gained since the event started.'}
+          </div>
           <PublicLegalLinks />
           <div className="build-info">
             <span>Frontend: {frontendVersion}</span>

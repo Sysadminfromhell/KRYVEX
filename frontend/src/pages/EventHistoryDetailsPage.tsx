@@ -144,6 +144,7 @@ function EventHistoryDetailsPage() {
       </main>
     );
   }
+  const isLeagueEvent = currentDetails.event.eventType === 'league';
   return (
     <main className="page">
       <div className="player-details event-history-details">
@@ -151,6 +152,13 @@ function EventHistoryDetailsPage() {
           <div className="player-details-section-heading">
             <span>EVENT ARCHIVE</span>
             <h1>{currentDetails.event.name}</h1>
+            <span>
+              {isLeagueEvent ? 'League Event' : 'LP Gain Event'}
+              {' · '}
+              {currentDetails.event.game === 'lol'
+                ? 'League of Legends'
+                : currentDetails.event.game.toUpperCase()}
+            </span>
             <span>
               {formatEventDate(currentDetails.event.startsAt)} –{' '}
               {formatEventDate(currentDetails.event.endsAt)}
@@ -210,17 +218,35 @@ function EventHistoryDetailsPage() {
                   <StandingRank standing={standing} />
                   <div
                     className={`event-history-gain ${
-                      standing.lpGain >= 0 ? 'positive' : 'negative'
+                      isLeagueEvent || standing.lpGain >= 0 ? 'positive' : 'negative'
                     }`}
                   >
-                    {standing.lpGain >= 0 ? '+' : ''}
-                    {standing.lpGain} LP
+                    {isLeagueEvent ? (
+                      <>
+                        <strong>{standing.leaguePoints} Points</strong>
+                        <span className="event-history-secondary-score">
+                          {standing.lpGain >= 0 ? '+' : ''}
+                          {standing.lpGain} LP
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {standing.lpGain >= 0 ? '+' : ''}
+                        {standing.lpGain} LP
+                      </>
+                    )}
                   </div>
                   <div className="event-history-record">
                     <strong>
-                      {standing.record.wins}W – {standing.record.losses}L
+                      {standing.record.wins}W - {standing.record.losses}L
                     </strong>
                     <span>{standing.record.games} Games</span>
+
+                    {isLeagueEvent && (
+                      <span className="event-history-winrate">
+                        {(standing.winRate * 100).toFixed(1)}% Win Rate
+                      </span>
+                    )}
                   </div>
                   <div className="event-history-penalty">
                     {standing.penalty.lp > 0 ? (

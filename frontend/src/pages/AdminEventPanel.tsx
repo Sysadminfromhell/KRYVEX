@@ -26,6 +26,7 @@ interface EventScheduleForm {
   name: string;
   startsAt: string;
   endsAt: string;
+  eventType: AdminEvent['eventType'];
 }
 interface PenaltyForm {
   lpPenalty: string;
@@ -67,6 +68,7 @@ function createDefaultSchedule(): EventScheduleForm {
     name: 'LP Gain Event',
     startsAt: toLocalDateTimeValue(start),
     endsAt: toLocalDateTimeValue(end),
+    eventType: 'lp',
   };
 }
 function createScheduleFromEvent(event: AdminEvent): EventScheduleForm {
@@ -74,6 +76,7 @@ function createScheduleFromEvent(event: AdminEvent): EventScheduleForm {
     name: event.name,
     startsAt: toLocalDateTimeValue(new Date(event.startsAt)),
     endsAt: event.endsAt ? toLocalDateTimeValue(new Date(event.endsAt)) : '',
+    eventType: event.eventType,
   };
 }
 async function readApiError(response: Response): Promise<string> {
@@ -334,6 +337,10 @@ function AdminEventPanel({ players, onUnauthorized, onNotify }: AdminEventPanelP
           startsAt: startsAt.toISOString(),
           endsAt: endsAt.toISOString(),
           playerIds: selectedNewEventPlayerIds,
+          eventType: schedule.eventType,
+          game: 'lol',
+          source: 'auto',
+          gameMode: 'ranked_solo',
         }),
       });
       if (response.status === 401) {
@@ -469,6 +476,10 @@ function AdminEventPanel({ players, onUnauthorized, onNotify }: AdminEventPanelP
           startsAt: startsAt.toISOString(),
           endsAt: endsAt.toISOString(),
           playerIds: scheduledEventPlayerIds,
+          eventType: scheduledSchedule.eventType,
+          game: selectedScheduled.game,
+          source: selectedScheduled.source,
+          gameMode: selectedScheduled.gameMode,
         }),
       });
       if (response.status === 401) {
@@ -888,6 +899,22 @@ function AdminEventPanel({ players, onUnauthorized, onNotify }: AdminEventPanelP
                         />
                       </label>
                       <label>
+                        Event Type
+                        <select
+                          value={scheduledSchedule.eventType}
+                          disabled={saving}
+                          onChange={(eventInput) => {
+                            setScheduledSchedule((current) => ({
+                              ...current,
+                              eventType: eventInput.target.value as AdminEvent['eventType'],
+                            }));
+                          }}
+                        >
+                          <option value="lp">LP Gain</option>
+                          <option value="league">League</option>
+                        </select>
+                      </label>
+                      <label>
                         Start
                         <input
                           type="datetime-local"
@@ -1026,6 +1053,22 @@ function AdminEventPanel({ players, onUnauthorized, onNotify }: AdminEventPanelP
                 }));
               }}
             />
+          </label>
+          <label>
+            Event Type
+            <select
+              value={schedule.eventType}
+              disabled={saving}
+              onChange={(eventInput) => {
+                setSchedule((current) => ({
+                  ...current,
+                  eventType: eventInput.target.value as AdminEvent['eventType'],
+                }));
+              }}
+            >
+              <option value="lp">LP Gain</option>
+              <option value="league">League</option>
+            </select>
           </label>
           <label>
             Start
