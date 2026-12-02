@@ -16,6 +16,7 @@ import type {
   SummonerMatchParticipant,
   SummonerProfile,
 } from '../league-data.types';
+import type { LeagueRankedQueue } from '../../domain/league-queues';
 import { parseRiotRateLimit, type RiotRateLimitStatus } from './rate-limit';
 import { RiotRateLimiter } from './rate-limiter';
 import {
@@ -224,6 +225,7 @@ function mapDetailedMatchParticipant(
   const laneCs = participant.totalMinionsKilled;
   const jungleCs = participant.neutralMinionsKilled;
   return {
+    puuid: participant.puuid,
     side: participant.teamId === trackedTeamId ? 'ALLY' : 'ENEMY',
     position: normalizeMatchParticipantPosition(participant),
     championId: participant.championId,
@@ -336,6 +338,7 @@ export class RiotClient implements LeagueDataProvider {
     ]);
     const profileImageUrl = await this.getProfileImageUrl(summoner.profileIconId);
     return {
+      puuid: account.puuid,
       gameName: account.gameName,
       tagLine: account.tagLine,
       profileImageUrl,
@@ -343,23 +346,35 @@ export class RiotClient implements LeagueDataProvider {
       lpHistory: [],
     };
   }
+
   async getMatchIdsByPuuid(
     puuid: string,
     region: string,
     limit = DEFAULT_MATCH_LIMIT,
+    queueId: 420 | 440 = 420,
   ): Promise<string[]> {
     const routing = resolveRiotRouting(region);
     const encodedPuuid = encodeURIComponent(puuid);
     const normalizedLimit = normalizeMatchLimit(limit);
     return this.request<string[]>(
       routing.regional,
-
       `/lol/match/v5/matches/by-puuid/` +
         `${encodedPuuid}/ids` +
-        `?queue=420` +
+        `?queue=${queueId}` +
         `&start=0` +
         `&count=${normalizedLimit}`,
     );
+  }
+  async getRankedMatchIdsByPuuid(
+    puuid: string,
+    region: string,
+    limit = DEFAULT_MATCH_LIMIT,
+  ): Promise<string[]> {
+    const [soloIds, flexIds] = await Promise.all([
+      this.getMatchIdsByPuuid(puuid, region, limit, 420),
+      this.getMatchIdsByPuuid(puuid, region, limit, 440),
+    ]);
+    return [...new Set([...soloIds, ...flexIds])];
   }
   async getMatchById(matchId: string, region: string): Promise<RiotMatch> {
     const normalizedMatchId = matchId.trim();
@@ -382,9 +397,11 @@ export class RiotClient implements LeagueDataProvider {
     tagLine: string,
     region: string,
     limit = DEFAULT_MATCH_LIMIT,
+    queue: LeagueRankedQueue = 'SOLORANKED',
   ): Promise<SummonerMatch[]> {
     const account = await this.getAccountByRiotId(gameName, tagLine, region);
-    const matchIds = await this.getMatchIdsByPuuid(account.puuid, region, limit);
+    const queueId = queue === 'SOLORANKED' ? 420 : 440;
+    const matchIds = await this.getMatchIdsByPuuid(account.puuid, region, limit, queueId);
     const matches: SummonerMatch[] = [];
     for (const matchId of matchIds) {
       const match = await this.getMatchById(matchId, region);
@@ -420,6 +437,15 @@ export class RiotClient implements LeagueDataProvider {
       });
     }
     return matches;
+  }
+  async getRecentMatchesForQueue(
+    gameName: string,
+    tagLine: string,
+    region: string,
+    queue: LeagueRankedQueue,
+    limit = DEFAULT_MATCH_LIMIT,
+  ): Promise<SummonerMatch[]> {
+    return this.getRecentMatches(gameName, tagLine, region, limit, queue);
   }
   private trimMatchCache(): void {
     while (this.matchCache.size > MAX_MATCH_CACHE_SIZE) {

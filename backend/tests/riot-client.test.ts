@@ -8,6 +8,47 @@ afterEach(() => {
 });
 
 describe('RiotClient', () => {
+  it('requests Flex match IDs using queue 440', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(['EUW1_FLEX_123']), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RiotClient('RGAPI-test');
+    const ids = await client.getMatchIdsByPuuid('test-puuid', 'EUW', 20, 440);
+    expect(ids).toEqual(['EUW1_FLEX_123']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/matches/by-puuid/test-puuid/ids?queue=440'),
+      expect.anything(),
+    );
+  });
+  it('forwards the selected queue to the match loader', async () => {
+    const client = new RiotClient('RGAPI-test');
+    const loadMatches = vi.spyOn(client, 'getRecentMatches').mockResolvedValue([]);
+    await client.getRecentMatchesForQueue('FourK', 'EUW', 'EUW', 'FLEXRANKED', 20);
+    expect(loadMatches).toHaveBeenCalledWith('FourK', 'EUW', 'EUW', 20, 'FLEXRANKED');
+  });
+  it('fetches Solo/Duo and Flex match IDs separately', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const ids = url.includes('queue=420')
+        ? ['EUW1_SOLO_1', 'EUW1_SOLO_2']
+        : url.includes('queue=440')
+          ? ['EUW1_FLEX_1', 'EUW1_SOLO_2']
+          : [];
+      return new Response(JSON.stringify(ids), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RiotClient('RGAPI-test');
+    const matchIds = await client.getRankedMatchIdsByPuuid('test-puuid', 'EUW', 20);
+    expect(matchIds).toEqual(['EUW1_SOLO_1', 'EUW1_SOLO_2', 'EUW1_FLEX_1']);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('queue=420'), expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('queue=440'), expect.anything());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
   it('requires an API key', async () => {
     const client = new RiotClient('');
     await expect(client.connect()).rejects.toThrow('RIOT_API_KEY is required');
@@ -183,6 +224,7 @@ describe('RiotClient', () => {
     const client = new RiotClient('RGAPI-test');
     const profile = await client.getSummonerProfile('FourK', 'EUW', 'EUW');
     expect(profile).toEqual({
+      puuid: 'test-puuid',
       gameName: 'FourK',
       tagLine: 'EUW',
       profileImageUrl: 'https://ddragon.leagueoflegends.com/cdn/16.17.1/img/profileicon/1234.png',
@@ -371,13 +413,13 @@ describe('RiotClient', () => {
           },
         ),
       );
-
     vi.stubGlobal('fetch', fetchMock);
     const client = new RiotClient('RGAPI-test');
     const matches = await client.getRecentMatches('FourK', 'EUW', 'EUW', 1);
     expect(matches).toHaveLength(1);
     expect(matches[0].participants).toEqual([
       {
+        puuid: 'tracked-puuid',
         side: 'ALLY',
         position: 'MID',
         championId: 103,
@@ -393,6 +435,7 @@ describe('RiotClient', () => {
         isTrackedPlayer: true,
       },
       {
+        puuid: 'enemy-puuid',
         side: 'ENEMY',
         position: 'MID',
         championId: 134,

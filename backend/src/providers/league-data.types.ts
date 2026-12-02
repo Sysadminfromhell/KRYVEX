@@ -8,6 +8,7 @@ export interface RankedQueue {
   losses: number | null;
 }
 export interface SummonerProfile {
+  puuid?: string;
   gameName: string;
   tagLine: string;
   profileImageUrl: string;
@@ -17,6 +18,7 @@ export interface SummonerProfile {
 export type MatchParticipantSide = 'ALLY' | 'ENEMY';
 export type MatchParticipantPosition = 'TOP' | 'JUNGLE' | 'MID' | 'ADC' | 'SUPPORT' | 'UNKNOWN';
 export interface SummonerMatchParticipant {
+  puuid?: string;
   side: MatchParticipantSide;
   position: MatchParticipantPosition;
   championId: number;

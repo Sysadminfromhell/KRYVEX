@@ -31,13 +31,32 @@ describe('event database queries', () => {
     });
     const result = await getLatestEventMatchCursor(42);
     expect(mocks.query).toHaveBeenCalledTimes(1);
-    expect(mocks.query).toHaveBeenCalledWith(
-      expect.stringContaining('is_sync_anchor = TRUE'),
-      [42],
-    );
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('is_sync_anchor = TRUE'), [
+      42,
+      'SOLORANKED',
+    ]);
     expect(result).toEqual({
       providerMatchId: 'EUW1_123456789',
       gameCreatedAt: '2026-09-08T18:30:00.000Z',
+    });
+  });
+  it('returns the Flex sync cursor independently', async () => {
+    mocks.query.mockResolvedValueOnce({
+      rows: [
+        {
+          provider_match_id: 'EUW1_FLEX_123',
+          game_created_at: new Date('2026-12-02T14:00:00.000Z'),
+        },
+      ],
+    });
+    const result = await getLatestEventMatchCursor(42, 'FLEXRANKED');
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('queue_type = $2'), [
+      42,
+      'FLEXRANKED',
+    ]);
+    expect(result).toEqual({
+      providerMatchId: 'EUW1_FLEX_123',
+      gameCreatedAt: '2026-12-02T14:00:00.000Z',
     });
   });
   it('returns null when the participant has no stored matches', async () => {

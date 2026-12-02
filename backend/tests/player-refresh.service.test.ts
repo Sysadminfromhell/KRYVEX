@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   setLeaderboardPlayerError: vi.fn(),
   broadcastLiveUpdate: vi.fn(),
   broadcastLeagueDataProviderHealth: vi.fn(),
+  savePlayerRankedQueue: vi.fn(),
 }));
 vi.mock('../src/db/player-cache', () => ({
   markPlayerFetchAttempt: mocks.markPlayerFetchAttempt,
@@ -53,6 +54,9 @@ vi.mock('../src/services/live-update.service', () => ({
 vi.mock('../src/services/league-data.service', () => ({
   getLeagueDataProvider: mocks.getLeagueDataProvider,
   broadcastLeagueDataProviderHealth: mocks.broadcastLeagueDataProviderHealth,
+}));
+vi.mock('../src/db/player-ranked-queues', () => ({
+  savePlayerRankedQueue: mocks.savePlayerRankedQueue,
 }));
 
 import { refreshPlayer, refreshPlayersForSnapshot } from '../src/services/player-refresh.service';
@@ -252,6 +256,42 @@ describe('refreshPlayer provider reliability', () => {
         observedAt: new Date('2026-09-02T18:35:00.000Z'),
       },
     ]);
+  });
+  it('saves Solo/Duo and Flex ranked data separately', async () => {
+    const profileWithFlex = {
+      ...profile,
+      queues: [
+        ...profile.queues,
+        {
+          gameType: 'FLEXRANKED',
+          tier: 'GOLD',
+          division: 2,
+          lp: 75,
+          wins: 24,
+          losses: 18,
+        },
+      ],
+    };
+    mockProvider(vi.fn().mockResolvedValue(profileWithFlex), vi.fn().mockResolvedValue([]));
+    const result = await refreshPlayer(player);
+    expect(result).toBe(true);
+    expect(mocks.savePlayerRankedQueue).toHaveBeenCalledTimes(2);
+    expect(mocks.savePlayerRankedQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playerId: player.id,
+        queueType: 'SOLORANKED',
+      }),
+    );
+    expect(mocks.savePlayerRankedQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playerId: player.id,
+        queueType: 'FLEXRANKED',
+        tier: 'GOLD',
+        lp: 75,
+        wins: 24,
+        losses: 18,
+      }),
+    );
   });
   it('ignores invalid provider history entries and warns without failing refresh', async () => {
     mockActiveEventParticipant();

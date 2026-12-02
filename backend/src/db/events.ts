@@ -1,5 +1,7 @@
 import { db } from './client';
 import type { EventConfig, GameId, EventType } from '../domain/event-config';
+import type { LeagueRankedQueue } from '../domain/league-queues';
+
 type EventStatus = 'draft' | 'scheduled' | 'active' | 'ended';
 export interface DbEvent extends EventConfig {
   id: number;
@@ -283,6 +285,7 @@ export async function getEventParticipant(
 }
 export async function getLatestEventMatchCursor(
   eventParticipantId: number,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<EventMatchCursor | null> {
   const result = await db.query<{
     provider_match_id: string;
@@ -295,13 +298,14 @@ export async function getLatestEventMatchCursor(
       FROM event_matches
       WHERE
         event_participant_id = $1
+        AND queue_type = $2
         AND is_sync_anchor = TRUE
       ORDER BY
         game_created_at DESC,
         id DESC
       LIMIT 1
-      `,
-    [eventParticipantId],
+    `,
+    [eventParticipantId, queueType],
   );
   const row = result.rows[0];
   if (!row) {

@@ -1,4 +1,5 @@
 import type { SummonerMatch, SummonerProfile } from './league-data.types';
+import type { LeagueRankedQueue } from '../domain/league-queues';
 
 interface LeagueDataRateLimitBucket {
   limit: number;
@@ -19,6 +20,13 @@ export interface LeagueDataProvider {
     gameName: string,
     tagLine: string,
     region: string,
+    limit?: number,
+  ): Promise<SummonerMatch[]>;
+  getRecentMatchesForQueue?(
+    gameName: string,
+    tagLine: string,
+    region: string,
+    queue: LeagueRankedQueue,
     limit?: number,
   ): Promise<SummonerMatch[]>;
   getRateLimitStatus?(): LeagueDataRateLimitStatus | null;

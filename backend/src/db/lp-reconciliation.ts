@@ -1,7 +1,9 @@
 import { db } from './client';
+import type { LeagueRankedQueue } from '../domain/league-queues';
 
 export interface LpReconciliationQueueItem {
   eventParticipantId: number;
+  queueType: LeagueRankedQueue;
   attemptCount: number;
   nextAttemptAt: string;
   lastAttemptAt: string | null;
@@ -32,6 +34,7 @@ interface LpReconciliationMatch {
 export interface LpReconciliationContext {
   eventParticipantId: number;
   eventId: number;
+  queueType: LeagueRankedQueue;
   eventStatus: 'draft' | 'scheduled' | 'active' | 'ended';
   playerId: number;
   gameName: string;
@@ -68,7 +71,7 @@ export interface ApplyLpReconciliationResult {
   reason: string | null;
 }
 interface ReconciliationApplyParticipantRow {
-  start_rank_score: number;
+  start_rank_score: number | null;
   end_rank_score: number | null;
   event_status: 'draft' | 'scheduled' | 'active' | 'ended';
   event_ends_at: Date | null;
@@ -96,6 +99,7 @@ interface LpRankObservationRow {
 }
 interface LpReconciliationQueueRow {
   event_participant_id: string;
+  queue_type: LeagueRankedQueue;
   attempt_count: number;
   next_attempt_at: Date;
   last_attempt_at: Date | null;
@@ -134,6 +138,7 @@ interface ReconciliationAnchorRow {
 function mapQueueItem(row: LpReconciliationQueueRow): LpReconciliationQueueItem {
   return {
     eventParticipantId: Number(row.event_participant_id),
+    queueType: row.queue_type,
     attemptCount: row.attempt_count,
     nextAttemptAt: row.next_attempt_at.toISOString(),
     lastAttemptAt: row.last_attempt_at?.toISOString() ?? null,
@@ -155,41 +160,45 @@ export async function claimLpReconciliationJobs(
   const safeLeaseSeconds = Math.max(30, Math.min(900, Math.floor(leaseSeconds)));
   const result = await db.query<LpReconciliationQueueRow>(
     `
-      WITH due_jobs AS (
-        SELECT
-          event_participant_id
-        FROM lp_reconciliation_queue
-        WHERE
-          next_attempt_at <= NOW()
-          AND (
-            locked_until IS NULL
-            OR locked_until <= NOW()
-          )
-        ORDER BY
-          next_attempt_at ASC,
-          event_participant_id ASC
-        FOR UPDATE SKIP LOCKED
-        LIMIT $1
-      )
-
-      UPDATE lp_reconciliation_queue queue
-      SET
-        attempt_count = queue.attempt_count + 1,
-        last_attempt_at = NOW(),
-        locked_until = NOW() + ($2 * INTERVAL '1 second'),
-        updated_at = NOW()
-      FROM due_jobs
+    WITH due_jobs AS (
+      SELECT
+        event_participant_id,
+        queue_type
+      FROM lp_reconciliation_queue
       WHERE
-        queue.event_participant_id = due_jobs.event_participant_id
-      RETURNING
-        queue.event_participant_id,
-        queue.attempt_count,
-        queue.next_attempt_at,
-        queue.last_attempt_at,
-        queue.last_error,
-        queue.locked_until,
-        queue.created_at,
-        queue.updated_at
+        queue_type = 'SOLORANKED'
+        AND next_attempt_at <= NOW()
+        AND (
+          locked_until IS NULL
+          OR locked_until <= NOW()
+        )
+      ORDER BY
+        next_attempt_at ASC,
+        event_participant_id ASC,
+        queue_type ASC
+      FOR UPDATE SKIP LOCKED
+      LIMIT $1
+    )
+    UPDATE lp_reconciliation_queue AS queue
+    SET
+      attempt_count = queue.attempt_count + 1,
+      last_attempt_at = NOW(),
+      locked_until = NOW() + ($2 * INTERVAL '1 second'),
+      updated_at = NOW()
+    FROM due_jobs
+    WHERE
+      queue.event_participant_id = due_jobs.event_participant_id
+      AND queue.queue_type = due_jobs.queue_type
+    RETURNING
+      queue.event_participant_id,
+      queue.queue_type,
+      queue.attempt_count,
+      queue.next_attempt_at,
+      queue.last_attempt_at,
+      queue.last_error,
+      queue.locked_until,
+      queue.created_at,
+      queue.updated_at
       `,
     [safeLimit, safeLeaseSeconds],
   );
@@ -198,6 +207,7 @@ export async function claimLpReconciliationJobs(
 export async function completeClaimedLpReconciliation(
   eventParticipantId: number,
   attemptCount: number,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<boolean> {
   const result = await db.query(
     `
@@ -205,6 +215,7 @@ export async function completeClaimedLpReconciliation(
       WHERE
         queue.event_participant_id = $1
         AND queue.attempt_count = $2
+        AND queue.queue_type = $3
         AND queue.locked_until IS NOT NULL
         AND queue.locked_until > NOW()
         AND NOT EXISTS (
@@ -212,13 +223,14 @@ export async function completeClaimedLpReconciliation(
           FROM event_matches match
           WHERE
             match.event_participant_id = queue.event_participant_id
+            AND match.queue_type = queue.queue_type
             AND match.lp_delta_status IN (
               'pending',
               'unknown'
             )
         )
     `,
-    [eventParticipantId, attemptCount],
+    [eventParticipantId, attemptCount, queueType],
   );
   return result.rowCount === 1;
 }
@@ -227,6 +239,7 @@ export async function retryClaimedLpReconciliation(
   attemptCount: number,
   delaySeconds: number,
   error: string | null,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<boolean> {
   const safeDelaySeconds = Math.max(30, Math.min(86_400, Math.floor(delaySeconds)));
   const result = await db.query(
@@ -239,6 +252,7 @@ export async function retryClaimedLpReconciliation(
             FROM lp_rank_observations observation
             WHERE
               observation.event_participant_id = queue.event_participant_id
+              AND observation.queue_type = queue.queue_type
               AND observation.created_at > queue.last_attempt_at
           )
           THEN NOW()
@@ -247,19 +261,21 @@ export async function retryClaimedLpReconciliation(
         last_error = $4,
         locked_until = NULL,
         updated_at = NOW()
-        WHERE
-          queue.event_participant_id = $1
-          AND queue.attempt_count = $2
-          AND queue.locked_until IS NOT NULL
-          AND queue.locked_until > NOW()
+      WHERE
+        queue.event_participant_id = $1
+        AND queue.attempt_count = $2
+        AND queue.queue_type = $5
+        AND queue.locked_until IS NOT NULL
+        AND queue.locked_until > NOW()
     `,
-    [eventParticipantId, attemptCount, safeDelaySeconds, error],
+    [eventParticipantId, attemptCount, safeDelaySeconds, error, queueType],
   );
   return result.rowCount === 1;
 }
 export async function releaseClaimedLpReconciliation(
   eventParticipantId: number,
   attemptCount: number,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<boolean> {
   const result = await db.query(
     `
@@ -267,18 +283,20 @@ export async function releaseClaimedLpReconciliation(
       SET
         locked_until = NULL,
         updated_at = NOW()
-        WHERE
-          event_participant_id = $1
-          AND attempt_count = $2
-          AND locked_until IS NOT NULL
-          AND locked_until > NOW()
+      WHERE
+        event_participant_id = $1
+        AND attempt_count = $2
+        AND queue_type = $3
+        AND locked_until IS NOT NULL
+        AND locked_until > NOW()
     `,
-    [eventParticipantId, attemptCount],
+    [eventParticipantId, attemptCount, queueType],
   );
   return result.rowCount === 1;
 }
 export async function getLpReconciliationContext(
   eventParticipantId: number,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<LpReconciliationContext | null> {
   const participantResult = await db.query<ReconciliationParticipantRow>(
     `
@@ -293,8 +311,17 @@ export async function getLpReconciliationContext(
         p.tag_line,
         p.region,
 
-        ep.start_rank_score,
-        ep.end_rank_score
+        CASE
+          WHEN $2 = 'SOLORANKED'
+            THEN ep.start_rank_score
+          ELSE ers.start_rank_score
+        END AS start_rank_score,
+
+        CASE
+          WHEN $2 = 'SOLORANKED'
+            THEN ep.end_rank_score
+          ELSE ers.end_rank_score
+        END AS end_rank_score
 
       FROM event_participants ep
 
@@ -304,16 +331,23 @@ export async function getLpReconciliationContext(
       JOIN players p
         ON p.id = ep.player_id
 
-      WHERE ep.id = $1
+      LEFT JOIN event_participant_rank_snapshots ers
+        ON ers.event_participant_id = ep.id
+        AND ers.queue_type = $2
 
+      WHERE ep.id = $1
       LIMIT 1
     `,
-    [eventParticipantId],
+    [eventParticipantId, queueType],
   );
   const participant = participantResult.rows[0];
   if (!participant) {
     return null;
   }
+  if (participant.start_rank_score === null) {
+    throw new Error(`LP_QUEUE_START_RANK_UNAVAILABLE: ` + `${eventParticipantId}/${queueType}`);
+  }
+
   const firstUnresolvedResult = await db.query<ReconciliationMatchRow>(
     `
       SELECT
@@ -323,28 +357,23 @@ export async function getLpReconciliationContext(
         em.duration_seconds,
         em.result,
         em.lp_delta_status
-
       FROM event_matches em
-
       WHERE
-        event_participant_id = $1
-        AND lp_delta_status IN (
-          'pending',
-          'unknown'
-        )
-
+        em.event_participant_id = $1
+        AND em.queue_type = $2
+        AND em.lp_delta_status IN ('pending', 'unknown')
       ORDER BY
-        game_created_at ASC,
-        id ASC
-
+        em.game_created_at ASC,
+        em.id ASC
       LIMIT 1
     `,
-    [eventParticipantId],
+    [eventParticipantId, queueType],
   );
   const firstUnresolved = firstUnresolvedResult.rows[0];
   if (!firstUnresolved) {
     return {
       eventParticipantId: Number(participant.event_participant_id),
+      queueType,
       eventId: Number(participant.event_id),
       eventStatus: participant.event_status,
       playerId: Number(participant.player_id),
@@ -511,33 +540,35 @@ export async function getLpReconciliationContext(
       [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id],
     );
   }
-  const rankObservations = await getLpRankObservations(eventParticipantId);
+  const rankObservations = await getLpRankObservations(eventParticipantId, queueType);
   const lastUnresolved = unresolvedResult.rows.at(-1);
   let unresolvedBlockSynchronized = false;
   if (lastUnresolved) {
     const syncResult = await db.query<{ synchronized: boolean }>(
       `
-      SELECT EXISTS (
-        SELECT 1
-        FROM event_matches
-        WHERE
-          event_participant_id = $1
-          AND is_sync_anchor = TRUE
-          AND (
-            game_created_at,
-            id
-          ) >= (
-            $2,
-            $3
-          )
-      ) AS synchronized
-    `,
-      [eventParticipantId, lastUnresolved.game_created_at, lastUnresolved.id],
+        SELECT EXISTS (
+          SELECT 1
+          FROM event_matches
+          WHERE
+            event_participant_id = $1
+            AND queue_type = $4
+            AND is_sync_anchor = TRUE
+            AND (
+              game_created_at,
+              id
+            ) >= (
+              $2,
+              $3
+            )
+        ) AS synchronized
+      `,
+      [eventParticipantId, lastUnresolved.game_created_at, lastUnresolved.id, queueType],
     );
     unresolvedBlockSynchronized = syncResult.rows[0]?.synchronized ?? false;
   }
   return {
     eventParticipantId: Number(participant.event_participant_id),
+    queueType,
     eventId: Number(participant.event_id),
     eventStatus: participant.event_status,
     playerId: Number(participant.player_id),
@@ -1113,8 +1144,10 @@ export async function recordLpProviderHistoryObservations(
   );
   return result.rows[0]?.inserted_count ?? 0;
 }
+
 async function getLpRankObservations(
   eventParticipantId: number,
+  queueType: LeagueRankedQueue,
 ): Promise<LpRankObservation[]> {
   const result = await db.query<LpRankObservationRow>(
     `
@@ -1125,10 +1158,12 @@ async function getLpRankObservations(
         observed_at,
         source
       FROM lp_rank_observations
-      WHERE event_participant_id = $1
+      WHERE
+        event_participant_id = $1
+        AND queue_type = $2
       ORDER BY observed_at ASC, id ASC
     `,
-    [eventParticipantId],
+    [eventParticipantId, queueType],
   );
   return result.rows.map((row) => ({
     id: Number(row.id),

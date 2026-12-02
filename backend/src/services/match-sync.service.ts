@@ -1,4 +1,5 @@
 import type { SummonerMatch } from '../providers/league-data.types';
+import type { LeagueRankedQueue } from '../domain/league-queues';
 
 const MATCH_FETCH_LIMITS = [5, 20, 50, 100] as const;
 const DEFAULT_MAX_MATCH_FETCH_LIMIT = 100;
@@ -21,6 +22,11 @@ export interface MatchSyncCursor {
 export interface IncrementalMatchSyncResult {
   matches: SummonerMatch[];
   requestedLimit: number;
+  anchorReached: boolean;
+}
+export interface RankedMatchSyncResult {
+  matches: SummonerMatch[];
+  byQueue: Partial<Record<LeagueRankedQueue, IncrementalMatchSyncResult>>;
   anchorReached: boolean;
 }
 
@@ -73,5 +79,41 @@ export async function fetchIncrementalMatches(
     matches: [...collectedMatches.values()],
     requestedLimit,
     anchorReached: false,
+  };
+}
+export async function fetchIncrementalRankedMatches(
+  queues: readonly LeagueRankedQueue[],
+  fetchMatches: (queue: LeagueRankedQueue, limit: number) => Promise<SummonerMatch[]>,
+  eventStartsAt: string,
+  cursors: Partial<Record<LeagueRankedQueue, MatchSyncCursor | null>>,
+  maxFetchLimit = DEFAULT_MAX_MATCH_FETCH_LIMIT,
+): Promise<RankedMatchSyncResult> {
+  const byQueue: RankedMatchSyncResult['byQueue'] = {};
+  const collected = new Map<string, SummonerMatch>();
+  for (const queue of queues) {
+    const result = await fetchIncrementalMatches(
+      async (limit) => {
+        const matches = await fetchMatches(queue, limit);
+
+        if (matches.some((match) => match.gameType !== queue)) {
+          throw new Error(`Provider returned matches outside queue ${queue}`);
+        }
+        return matches;
+      },
+      eventStartsAt,
+      cursors[queue] ?? null,
+      maxFetchLimit,
+    );
+    byQueue[queue] = result;
+    for (const match of result.matches) {
+      collected.set(match.id, match);
+    }
+  }
+  return {
+    matches: [...collected.values()].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    ),
+    byQueue,
+    anchorReached: queues.every((queue) => byQueue[queue]?.anchorReached === true),
   };
 }

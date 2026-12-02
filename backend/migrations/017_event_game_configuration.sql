@@ -1,7 +1,3 @@
-
--- KRYVEX v2.6.0
--- Prepare events for multi-game support and configurable scoring.
-
 ALTER TABLE events
     ADD COLUMN game TEXT NOT NULL DEFAULT 'lol',
     ADD COLUMN event_type TEXT NOT NULL DEFAULT 'lp',

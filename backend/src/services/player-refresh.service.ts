@@ -27,6 +27,8 @@ import {
   recordLpProviderHistoryObservations,
   recordLpRankObservation,
 } from '../db/lp-reconciliation';
+import { savePlayerRankedQueue } from '../db/player-ranked-queues';
+import { isLeagueRankedQueue } from '../domain/league-queues';
 import { log } from '../utils/logging';
 
 interface RefreshPlayerOptions {
@@ -85,6 +87,28 @@ export async function refreshPlayer(
       seasonWins: solo.wins,
       seasonLosses: solo.losses,
     });
+    for (const queue of profile.queues) {
+      if (!isLeagueRankedQueue(queue.gameType)) {
+        continue;
+      }
+      if (!queue.tier || queue.lp === null || queue.wins === null || queue.losses === null) {
+        continue;
+      }
+      const queueRankScore = calculateRankScore(queue.tier, queue.division, queue.lp);
+      if (queueRankScore === null) {
+        continue;
+      }
+      await savePlayerRankedQueue({
+        playerId: player.id,
+        queueType: queue.gameType,
+        tier: queue.tier,
+        division: queue.division,
+        lp: queue.lp,
+        rankScore: queueRankScore,
+        wins: queue.wins,
+        losses: queue.losses,
+      });
+    }
     let refreshedEventId: number | null = null;
     const event = await getActiveEvent();
     if (event && event.startsAt) {

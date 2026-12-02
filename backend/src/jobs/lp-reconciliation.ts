@@ -18,15 +18,18 @@ async function processDueJobs(): Promise<void> {
     if (!job) {
       return;
     }
+    if (job.queueType !== 'SOLORANKED') {
+      throw new Error(`Unsupported LP reconciliation queue: ${job.queueType}`);
+    }
     const result = await reconcileLpParticipant(job.eventParticipantId, job.attemptCount);
     log(
       caller,
       'info',
-      `Participant ${job.eventParticipantId}: ` +
+      `Participant ${job.eventParticipantId} (${job.queueType}): ` +
         `${result.status} | ${result.resolvedMatches} resolved | ${result.message}`,
     );
     if (result.details) {
-      log(caller, 'info', `Participant ${job.eventParticipantId}: ` + `reason | ${result.details}`);
+      log(caller, 'info', `Participant ${job.eventParticipantId} (${job.queueType}): ` + `reason | ${result.details}`);
     }
   }
 }
@@ -44,7 +47,7 @@ async function workerTick(): Promise<void> {
     );
   } catch (error) {
     if (!stopped) {
-      log(caller,'error',`Worker failed: ${error}`);
+      log(caller, 'error', `Worker failed: ${error}`);
     }
   } finally {
     if (!stopped) {

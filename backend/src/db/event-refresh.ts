@@ -108,6 +108,7 @@ export async function updateEventAfterPlayerRefresh(
           INSERT INTO event_matches (
             event_participant_id,
             provider_match_id,
+            queue_type,
             game_created_at,
             duration_seconds,
             champion_id,
@@ -134,6 +135,7 @@ export async function updateEventAfterPlayerRefresh(
             $10,
             $11,
             $12,
+            $13,
             NULL,
             'pending'
           )
@@ -147,6 +149,7 @@ export async function updateEventAfterPlayerRefresh(
         [
           eventParticipantId,
           match.id,
+          match.gameType,
           match.createdAt,
           match.durationSeconds,
           match.championId,
@@ -172,8 +175,9 @@ export async function updateEventAfterPlayerRefresh(
            event_participant_id = $1
             AND provider_match_id = $2
             AND duration_seconds IS NULL
+            AND queue_type = $4
           `,
-          [eventParticipantId, match.id, match.durationSeconds],
+          [eventParticipantId, match.id, match.durationSeconds, match.gameType],
         );
       }
     }
@@ -181,27 +185,29 @@ export async function updateEventAfterPlayerRefresh(
     if (advanceSyncAnchor && newestRankedMatch) {
       await client.query(
         `
-      UPDATE event_matches
-      SET
-        is_sync_anchor = FALSE,
-        updated_at = NOW()
-      WHERE
-        event_participant_id = $1
-        AND is_sync_anchor = TRUE
-    `,
-        [eventParticipantId],
+        UPDATE event_matches
+        SET
+          is_sync_anchor = FALSE,
+          updated_at = NOW()
+        WHERE
+          event_participant_id = $1
+          AND queue_type = $2
+          AND is_sync_anchor = TRUE
+        `,
+        [eventParticipantId, newestRankedMatch.gameType],
       );
       await client.query(
         `
-      UPDATE event_matches
-      SET
-        is_sync_anchor = TRUE,
-        updated_at = NOW()
-      WHERE
-        event_participant_id = $1
-        AND provider_match_id = $2
-    `,
-        [eventParticipantId, newestRankedMatch.id],
+        UPDATE event_matches
+        SET
+          is_sync_anchor = TRUE,
+          updated_at = NOW()
+        WHERE
+          event_participant_id = $1
+          AND provider_match_id = $2
+          AND queue_type = $3
+        `,
+        [eventParticipantId, newestRankedMatch.id, newestRankedMatch.gameType],
       );
     }
     await syncLpReconciliationQueueState(client, eventParticipantId);

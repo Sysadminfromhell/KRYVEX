@@ -395,14 +395,103 @@ export async function endAdminEvent(
     if (snapshotResult.rowCount !== participantCount) {
       throw new Error('EVENT_END_SNAPSHOT_INCOMPLETE');
     }
+    const queueSnapshotCountResult = await client.query<{
+      snapshot_count: string;
+    }>(
+      `
+        SELECT COUNT(*)::TEXT AS snapshot_count
+        FROM event_participant_rank_snapshots ers
+        JOIN event_participants ep
+          ON ep.id = ers.event_participant_id
+        WHERE ep.event_id = $1
+      `,
+      [eventId],
+    );
+    const queueSnapshotCount = Number(queueSnapshotCountResult.rows[0]?.snapshot_count ?? 0);
+    if (queueSnapshotCount < participantCount) {
+      throw new Error('EVENT_QUEUE_START_SNAPSHOT_INCOMPLETE');
+    }
+    const missingQueueSnapshotsResult = await client.query<{
+      missing_count: string;
+    }>(
+      `
+        SELECT COUNT(*)::TEXT AS missing_count
+        FROM event_participants ep
+        JOIN events e
+          ON e.id = ep.event_id
+        WHERE ep.event_id = $1
+          AND (
+            (
+              e.game_mode IN ('ranked_solo', 'ranked_combined')
+              AND NOT EXISTS (
+                SELECT 1
+                FROM event_participant_rank_snapshots ers
+                WHERE ers.event_participant_id = ep.id
+                  AND ers.queue_type = 'SOLORANKED'
+              )
+            )
+            OR
+            (
+              e.game_mode IN ('ranked_flex', 'ranked_combined')
+              AND NOT EXISTS (
+                SELECT 1
+                FROM event_participant_rank_snapshots ers
+                WHERE ers.event_participant_id = ep.id
+                  AND ers.queue_type = 'FLEXRANKED'
+              )
+            )
+          )
+       `,
+      [eventId],
+    );
+    const missingQueueSnapshots = Number(missingQueueSnapshotsResult.rows[0]?.missing_count ?? 0);
+    if (missingQueueSnapshots > 0) {
+      throw new Error('EVENT_REQUIRED_QUEUE_SNAPSHOT_MISSING');
+    }
+    const queueEndResult = await client.query(
+      `
+        WITH queue_states AS (
+          SELECT
+            ers.event_participant_id,
+            ers.queue_type,
+            prq.tier,
+            prq.division,
+            prq.lp,
+            prq.rank_score
+          FROM event_participant_rank_snapshots ers
+          JOIN event_participants ep
+            ON ep.id = ers.event_participant_id
+          LEFT JOIN player_ranked_queues prq
+            ON prq.player_id = ep.player_id
+            AND prq.queue_type = ers.queue_type
+          WHERE ep.event_id = $1
+        )
+        UPDATE event_participant_rank_snapshots ers
+        SET
+          end_tier = qs.tier,
+          end_division = qs.division,
+          end_lp = qs.lp,
+          end_rank_score = qs.rank_score,
+          end_captured_at = NOW()
+        FROM queue_states qs
+        WHERE
+          ers.event_participant_id = qs.event_participant_id
+          AND ers.queue_type = qs.queue_type
+          AND ers.end_captured_at IS NULL
+      `,
+      [eventId],
+    );
+    if (queueEndResult.rowCount !== queueSnapshotCount) {
+      throw new Error('EVENT_QUEUE_END_SNAPSHOT_INCOMPLETE');
+    }
     await client.query(
       `
-      UPDATE events
-      SET
-      ends_at = COALESCE($2::TIMESTAMPTZ, NOW()),
-      status = 'ended',
-      updated_at = NOW()
-      WHERE id = $1
+        UPDATE events
+        SET
+        ends_at = COALESCE($2::TIMESTAMPTZ, NOW()),
+        status = 'ended',
+        updated_at = NOW()
+        WHERE id = $1
       `,
       [eventId, scheduledEndsAt],
     );
@@ -669,6 +758,47 @@ export async function activateScheduledEvent(eventId: number): Promise<AdminEven
     if (participantResult.rowCount !== selectedPlayerCount) {
       throw new Error('EVENT_PARTICIPANT_SNAPSHOT_FAILED');
     }
+
+    const queueSnapshotResult = await client.query(
+      `
+        INSERT INTO event_participant_rank_snapshots (
+          event_participant_id,
+          queue_type,
+          start_tier,
+          start_division,
+          start_lp,
+          start_rank_score,
+          last_resolved_rank_score,
+          start_captured_at
+        )
+        SELECT
+          ep.id,
+          queues.queue_type,
+          prq.tier,
+          prq.division,
+          prq.lp,
+          prq.rank_score,
+          prq.rank_score,
+          ep.snapshot_captured_at
+        FROM event_participants ep
+        CROSS JOIN (
+          VALUES
+            ('SOLORANKED'),
+            ('FLEXRANKED')
+          ) AS queues(queue_type)
+        LEFT JOIN player_ranked_queues prq
+          ON prq.player_id = ep.player_id
+          AND prq.queue_type = queues.queue_type
+        WHERE ep.event_id = $1
+        ON CONFLICT (event_participant_id, queue_type)
+        DO NOTHING
+      `,
+      [eventId],
+    );
+    if (queueSnapshotResult.rowCount !== selectedPlayerCount * 2) {
+      throw new Error('EVENT_QUEUE_SNAPSHOT_INCOMPLETE');
+    }
+
     await client.query(
       `
       UPDATE events

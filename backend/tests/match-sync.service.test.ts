@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SummonerMatch } from '../src/providers/league-data.types';
-import { fetchIncrementalMatches } from '../src/services/match-sync.service';
+import {
+  fetchIncrementalMatches,
+  fetchIncrementalRankedMatches,
+} from '../src/services/match-sync.service';
 
 function createMatch(id: string, createdAt: string): SummonerMatch {
   return {
@@ -160,3 +163,90 @@ describe('incremental match sync', () => {
     expect(fetchMatches).not.toHaveBeenCalled();
   });
 });
+describe('ranked queue match sync', () => {
+  it('synchronizes Solo/Duo and Flex independently', async () => {
+    const fetchMatches = vi.fn(async (queue: string, _limit: number) => {
+      if (queue === 'SOLORANKED') {
+        return [
+          createMatch('solo-new', '2026-09-08T19:00:00.000Z'),
+          createMatch('solo-anchor', '2026-09-08T18:00:00.000Z'),
+        ];
+      }
+      return [
+        {
+          ...createMatch('flex-new', '2026-09-08T18:30:00.000Z'),
+          gameType: 'FLEXRANKED',
+        },
+        {
+          ...createMatch('flex-anchor', '2026-09-08T17:00:00.000Z'),
+          gameType: 'FLEXRANKED',
+        },
+      ];
+    });
+    const result = await fetchIncrementalRankedMatches(
+      ['SOLORANKED', 'FLEXRANKED'],
+      fetchMatches,
+      '2026-09-01T00:00:00.000Z',
+      {
+        SOLORANKED: {
+          providerMatchId: 'solo-anchor',
+          gameCreatedAt: '2026-09-08T18:00:00.000Z',
+        },
+        FLEXRANKED: {
+          providerMatchId: 'flex-anchor',
+          gameCreatedAt: '2026-09-08T17:00:00.000Z',
+        },
+      },
+    );
+    expect(fetchMatches).toHaveBeenCalledWith('SOLORANKED', 5);
+    expect(fetchMatches).toHaveBeenCalledWith('FLEXRANKED', 5);
+    expect(result.anchorReached).toBe(true);
+    expect(result.byQueue.SOLORANKED?.anchorReached).toBe(true);
+    expect(result.byQueue.FLEXRANKED?.anchorReached).toBe(true);
+    expect(result.matches.map((match) => match.id)).toEqual([
+      'flex-anchor',
+      'solo-anchor',
+      'flex-new',
+      'solo-new',
+    ]);
+  });
+  it('reports an incomplete Flex backfill separately', async () => {
+    const fetchMatches = vi.fn(async (queue: string, limit: number) => {
+      if (queue === 'SOLORANKED') {
+        return [createMatch('solo-anchor', '2026-09-08T18:00:00.000Z')];
+      }
+      return Array.from({ length: limit }, (_, index) => ({
+        ...createMatch(`flex-${index}`, '2026-09-08T20:00:00.000Z'),
+        gameType: 'FLEXRANKED',
+      }));
+    });
+    const result = await fetchIncrementalRankedMatches(
+      ['SOLORANKED', 'FLEXRANKED'],
+      fetchMatches,
+      '2026-09-01T00:00:00.000Z',
+      {
+        SOLORANKED: {
+          providerMatchId: 'solo-anchor',
+          gameCreatedAt: '2026-09-08T18:00:00.000Z',
+        },
+        FLEXRANKED: {
+          providerMatchId: 'missing-flex-anchor',
+          gameCreatedAt: '2026-09-08T17:00:00.000Z',
+        },
+      },
+      20,
+    );
+    expect(result.byQueue.SOLORANKED?.anchorReached).toBe(true);
+    expect(result.byQueue.FLEXRANKED?.anchorReached).toBe(false);
+    expect(result.anchorReached).toBe(false);
+    expect(fetchMatches).toHaveBeenCalledWith('FLEXRANKED', 20);
+  });
+  it('rejects matches assigned to the wrong queue', async () => {
+    const fetchMatches = vi
+      .fn()
+      .mockResolvedValue([createMatch('solo-match', '2026-09-08T18:00:00.000Z')]);
+    await expect(
+      fetchIncrementalRankedMatches(['FLEXRANKED'], fetchMatches, '2026-09-01T00:00:00.000Z', {}),
+    ).rejects.toThrow('Provider returned matches outside queue FLEXRANKED');
+  });
+}); 

@@ -193,6 +193,7 @@ describe('event refresh', () => {
     expect(insertCalls).toHaveLength(2);
     expect(insertCalls[0][1]?.[1]).toBe('earlier');
     expect(insertCalls[1][1]?.[1]).toBe('later');
+    expect(insertCalls[0][1]?.[2]).toBe('SOLORANKED');
     expect(result).toEqual({
       newMatches: 2,
     });
@@ -220,18 +221,22 @@ describe('event refresh', () => {
       String(sql).includes('INSERT INTO event_matches'),
     );
     expect(insertCalls).toHaveLength(2);
-    expect(insertCalls[0][1]?.[3]).toBe(1800);
-    expect(insertCalls[1][1]?.[3]).toBe(2100);
+    expect(insertCalls[0][1]?.[4]).toBe(1800);
+    expect(insertCalls[1][1]?.[4]).toBe(2100);
     const durationRepairCall = mocks.query.mock.calls.find(([sql]) =>
       String(sql).includes('duration_seconds = $3'),
     );
     expect(durationRepairCall).toBeDefined();
-    expect(durationRepairCall?.[1]).toEqual([EVENT_PARTICIPANT_ID, 'existing-match', 2100]);
+    expect(durationRepairCall?.[1]).toEqual([
+      EVENT_PARTICIPANT_ID,
+      'existing-match',
+      2100,
+      'SOLORANKED',
+    ]);
   });
   it('stores discovered matches for reconciliation without resolving LP', async () => {
     mocks.insertRowCounts = [1];
     mocks.queueHasUnresolved = true;
-
     const result = await updateEventAfterPlayerRefresh(
       EVENT_PARTICIPANT_ID,
       EVENT_START,
@@ -241,33 +246,25 @@ describe('event refresh', () => {
         advanceSyncAnchor: false,
       },
     );
-
     expect(result).toEqual({
       newMatches: 1,
     });
-
     const lpUpdateCalls = mocks.query.mock.calls.filter(([sql]) => {
       const statement = String(sql);
-
       return (
         statement.includes("lp_delta_status = 'resolved'") ||
         statement.includes("lp_delta_status = 'unknown'") ||
         statement.includes('UPDATE event_participants')
       );
     });
-
     expect(lpUpdateCalls).toHaveLength(0);
-
     const queueInsert = mocks.query.mock.calls.find(([sql]) =>
       String(sql).includes('INSERT INTO lp_reconciliation_queue'),
     );
-
     expect(queueInsert).toBeDefined();
-
     const anchorUpdateCalls = mocks.query.mock.calls.filter(([sql]) =>
       String(sql).includes('is_sync_anchor'),
     );
-
     expect(anchorUpdateCalls).toHaveLength(0);
   });
   it('stores rich details without pruning older match details', async () => {
@@ -342,5 +339,19 @@ describe('event refresh', () => {
     expect(mocks.query).toHaveBeenCalledWith('BEGIN');
     expect(mocks.query).toHaveBeenCalledWith('COMMIT');
     expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+  it('updates the sync anchor only for the matching queue', async () => {
+    await updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, EVENT_START, EVENT_END, [
+      createMatch(),
+    ]);
+    const anchorUpdates = mocks.query.mock.calls.filter(
+      ([sql]) =>
+        String(sql).includes('UPDATE event_matches') && String(sql).includes('is_sync_anchor'),
+    );
+    expect(anchorUpdates).toHaveLength(2);
+    expect(String(anchorUpdates[0][0])).toContain('queue_type = $2');
+    expect(anchorUpdates[0][1]).toEqual([EVENT_PARTICIPANT_ID, 'SOLORANKED']);
+    expect(String(anchorUpdates[1][0])).toContain('queue_type = $3');
+    expect(anchorUpdates[1][1]).toEqual([EVENT_PARTICIPANT_ID, 'match-1', 'SOLORANKED']);
   });
 });

@@ -116,7 +116,7 @@ describe('LP reconciliation queue', () => {
     expect(normalized).toContain('queue.attempt_count = $2');
     expect(normalized).toContain('queue.locked_until IS NOT NULL');
     expect(normalized).toContain('queue.locked_until > NOW()');
-    expect(params).toEqual([50, 4, 900, 'Still unresolved']);
+    expect(params).toEqual([50, 4, 900, 'Still unresolved', 'SOLORANKED']);
   });
   it('rejects a retry from a stale claim', async () => {
     mocks.query.mockResolvedValue({
@@ -155,7 +155,7 @@ describe('LP reconciliation queue', () => {
     expect(normalized).toContain('queue.locked_until IS NOT NULL');
     expect(normalized).toContain('queue.locked_until > NOW()');
     expect(normalized).toContain("match.lp_delta_status IN ( 'pending', 'unknown' )");
-    expect(params).toEqual([50, 4]);
+    expect(params).toEqual([50, 4, 'SOLORANKED']);
   });
   it('does not complete a stale or still-unresolved claim', async () => {
     mocks.query.mockResolvedValue({
@@ -178,7 +178,7 @@ describe('LP reconciliation queue', () => {
     expect(normalized).toContain('locked_until IS NOT NULL');
     expect(normalized).toContain('locked_until > NOW()');
     expect(normalized).toContain('locked_until = NULL');
-    expect(params).toEqual([50, 4]);
+    expect(params).toEqual([50, 4, 'SOLORANKED']);
   });
   it('cannot release a newer claim with an old attempt count', async () => {
     mocks.query.mockResolvedValue({
@@ -480,5 +480,86 @@ describe('LP reconciliation context', () => {
     const context = await getLpReconciliationContext(50);
     expect(context?.rightRankScore).toBeNull();
     expect(context?.rightBoundaryAt).toBeNull();
+  });
+  it('completes only the selected ranked queue', async () => {
+    mocks.query.mockResolvedValueOnce({
+      rows: [],
+      rowCount: 1,
+    });
+    const completed = await completeClaimedLpReconciliation(50, 4, 'FLEXRANKED');
+    expect(completed).toBe(true);
+    const [sql, params] = mocks.query.mock.calls[0];
+    const statement = String(sql);
+    expect(statement).toContain('queue.queue_type = $3');
+    expect(statement).toContain('match.queue_type = queue.queue_type');
+    expect(params).toEqual([50, 4, 'FLEXRANKED']);
+  });
+  it('retries only when its own queue has new observations', async () => {
+    mocks.query.mockResolvedValueOnce({
+      rows: [],
+      rowCount: 1,
+    });
+    const retried = await retryClaimedLpReconciliation(
+      50,
+      4,
+      900,
+      'Waiting for Flex observations',
+      'FLEXRANKED',
+    );
+    expect(retried).toBe(true);
+    const [sql, params] = mocks.query.mock.calls[0];
+    const statement = String(sql);
+    expect(statement).toContain('observation.queue_type = queue.queue_type');
+    expect(statement).toContain('queue.queue_type = $5');
+    expect(params).toEqual([50, 4, 900, 'Waiting for Flex observations', 'FLEXRANKED']);
+  });
+  it('loads the Flex context using its own rank and queue', async () => {
+    mocks.query
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            event_participant_id: '50',
+            event_id: '33',
+            event_status: 'active',
+            player_id: '5',
+            game_name: 'Test',
+            tag_line: 'EUW',
+            region: 'euw',
+            start_rank_score: 1400,
+            end_rank_score: null,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [],
+      });
+    const context = await getLpReconciliationContext(50, 'FLEXRANKED');
+    expect(context).toMatchObject({
+      eventParticipantId: 50,
+      queueType: 'FLEXRANKED',
+      startRankScore: 1400,
+      leftRankScore: 1400,
+      unresolvedMatches: [],
+    });
+    const [participantSql, participantParams] = mocks.query.mock.calls[0];
+    expect(String(participantSql)).toContain('event_participant_rank_snapshots');
+    expect(participantParams).toEqual([50, 'FLEXRANKED']);
+    const [matchSql, matchParams] = mocks.query.mock.calls[1];
+    expect(String(matchSql)).toContain('em.queue_type = $2');
+    expect(matchParams).toEqual([50, 'FLEXRANKED']);
+  });
+  it('rejects Flex reconciliation without a start rank', async () => {
+    mocks.query.mockResolvedValueOnce({
+      rows: [
+        {
+          event_participant_id: '50',
+          start_rank_score: null,
+        },
+      ],
+    });
+    await expect(getLpReconciliationContext(50, 'FLEXRANKED')).rejects.toThrow(
+      'LP_QUEUE_START_RANK_UNAVAILABLE',
+    );
+    expect(mocks.query).toHaveBeenCalledTimes(1);
   });
 });
