@@ -60,17 +60,12 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = {
 
 export function isSupportedEventConfig(config: EventConfig): boolean {
   const game = GAME_REGISTRY[config.game];
-
   if (!game || !game.enabled) {
     return false;
   }
-
   if (!game.modes.includes(config.gameMode)) {
     return false;
   }
-
-  // Until the League scoring engine and Flex tracking exist,
-  // only the existing LoL Solo/Duo configuration is supported.
   return (
     config.game === 'lol' &&
     (config.eventType === 'lp' || config.eventType === 'league') &&

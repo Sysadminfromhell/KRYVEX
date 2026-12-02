@@ -125,6 +125,10 @@ export async function getEndedEventHistoryEvent(
       SELECT
         e.id,
         e.name,
+        e.game,
+        e.event_type,
+        e.source,
+        e.game_mode,
         e.starts_at,
         e.ends_at,
         COUNT(ep.id)::TEXT AS participant_count

@@ -275,6 +275,10 @@ export async function getAdminEventById(eventId: number): Promise<AdminEvent | n
     SELECT
       e.id,
       e.name,
+      e.game,
+      e.event_type,
+      e.source,
+      e.game_mode,
       e.starts_at,
       e.ends_at,
       e.status,
@@ -421,6 +425,10 @@ export async function getDueScheduledEvent(): Promise<AdminEvent | null> {
     SELECT
       e.id,
       e.name,
+      e.game,
+      e.event_type,
+      e.source,
+      e.game_mode,
       e.starts_at,
       e.ends_at,
       e.status,
