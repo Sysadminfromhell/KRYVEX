@@ -346,6 +346,16 @@ describe('LP reconciliation context', () => {
     expect(unresolvedBlockSql).toContain('em.duration_seconds');
     expect(firstUnresolvedSql).not.toContain('event_match_details');
     expect(unresolvedBlockSql).not.toContain('event_match_details');
+    const queue = 'SOLORANKED';
+    const leftAnchorCall = mocks.query.mock.calls[2];
+    const rightAnchorCall = mocks.query.mock.calls[3];
+    const unresolvedCall = mocks.query.mock.calls[4];
+    expect(String(leftAnchorCall[0])).toContain('queue_type = $4');
+    expect(String(rightAnchorCall[0])).toContain('queue_type = $4');
+    expect(String(unresolvedCall[0])).toContain('queue_type = $4');
+    expect(leftAnchorCall[1]?.[3]).toBe(queue);
+    expect(rightAnchorCall[1]?.[3]).toBe(queue);
+    expect(unresolvedCall[1]?.[3]).toBe(queue);
   });
   it('includes permanent match duration when a right anchor exists', async () => {
     mocks.query
@@ -415,6 +425,10 @@ describe('LP reconciliation context', () => {
     const unresolvedBlockSql = String(mocks.query.mock.calls[4]?.[0]);
     expect(unresolvedBlockSql).toContain('em.duration_seconds');
     expect(unresolvedBlockSql).not.toContain('event_match_details');
+    const unresolvedCall = mocks.query.mock.calls[4];
+    expect(String(unresolvedCall[0])).toContain('queue_type = $6');
+    expect(unresolvedCall[1]).toHaveLength(6);
+    expect(unresolvedCall[1]?.[5]).toBe('SOLORANKED');
   });
   it('does not skip an unusable resolved right boundary to use the event end score', async () => {
     mocks.query

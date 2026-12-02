@@ -400,6 +400,7 @@ export async function getLpReconciliationContext(
 
       WHERE
         event_participant_id = $1
+        AND queue_type = $4
         AND (
           game_created_at,
           id
@@ -416,7 +417,7 @@ export async function getLpReconciliationContext(
 
       LIMIT 1
     `,
-    [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id],
+    [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id, queueType],
   );
   const leftRankScore = leftAnchorResult.rows[0]?.rank_score_after ?? participant.start_rank_score;
   const rightBoundaryResult = await db.query<ReconciliationAnchorRow>(
@@ -431,6 +432,7 @@ export async function getLpReconciliationContext(
 
       WHERE
         event_participant_id = $1
+        AND queue_type = $4
         AND (
           game_created_at,
           id
@@ -446,7 +448,7 @@ export async function getLpReconciliationContext(
 
       LIMIT 1
     `,
-    [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id],
+    [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id, queueType],
   );
   const rightBoundary = rightBoundaryResult.rows[0] ?? null;
   let rightRankScore: number | null = null;
@@ -475,6 +477,7 @@ export async function getLpReconciliationContext(
 
         WHERE
           event_participant_id = $1
+          AND queue_type = $6
           AND lp_delta_status IN (
             'pending',
             'unknown'
@@ -504,6 +507,7 @@ export async function getLpReconciliationContext(
         firstUnresolved.id,
         rightBoundary.game_created_at,
         rightBoundary.id,
+        queueType,
       ],
     );
   } else {
@@ -521,6 +525,7 @@ export async function getLpReconciliationContext(
 
         WHERE
           event_participant_id = $1
+          AND queue_type = $4
           AND lp_delta_status IN (
             'pending',
             'unknown'
@@ -537,7 +542,7 @@ export async function getLpReconciliationContext(
           game_created_at ASC,
           id ASC
       `,
-      [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id],
+      [eventParticipantId, firstUnresolved.game_created_at, firstUnresolved.id, queueType],
     );
   }
   const rankObservations = await getLpRankObservations(eventParticipantId, queueType);
