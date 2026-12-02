@@ -1097,32 +1097,35 @@ export async function recordLpProviderHistoryObservations(
   const result = await db.query<{ inserted_count: number }>(
     `
       WITH inserted AS (
-        INSERT INTO lp_rank_observations (
-          event_participant_id,
-          rank_score,
-          observed_at,
-          source
-        )
-        SELECT
-          $1,
-          history.rank_score,
-          history.observed_at,
-          'provider_history'
-        FROM UNNEST(
-          $2::integer[],
-          $3::timestamptz[]
-        ) AS history(
-          rank_score,
-          observed_at
-        )
-        ON CONFLICT (
-          event_participant_id,
-          observed_at,
-          rank_score,
-          source
-        )
-        DO NOTHING
-        RETURNING id
+      INSERT INTO lp_rank_observations (
+        event_participant_id,
+        queue_type,
+        rank_score,
+        observed_at,
+        source
+      )
+      SELECT
+        $1,
+        'SOLORANKED',
+        history.rank_score,
+        history.observed_at,
+        'provider_history'
+      FROM UNNEST(
+        $2::integer[],
+        $3::timestamptz[]
+      ) AS history (
+        rank_score,
+        observed_at
+      )
+      ON CONFLICT (
+        event_participant_id,
+        queue_type,
+        observed_at,
+        rank_score,
+        source
+      )
+      DO NOTHING
+      RETURNING id
       ),
       woken AS (
         UPDATE lp_reconciliation_queue
