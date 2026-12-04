@@ -1,15 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const mocks = vi.hoisted(() => ({
-  query: vi.fn(),
-}));
-
-vi.mock('../src/db/client', () => ({
-  db: {
-    query: mocks.query,
-  },
-}));
-
 import {
   completeClaimedLpReconciliation,
   getLpReconciliationContext,
@@ -18,6 +7,15 @@ import {
   releaseClaimedLpReconciliation,
   retryClaimedLpReconciliation,
 } from '../src/db/lp-reconciliation';
+
+const mocks = vi.hoisted(() => ({
+  query: vi.fn(),
+}));
+vi.mock('../src/db/client', () => ({
+  db: {
+    query: mocks.query,
+  },
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,7 +33,22 @@ describe('LP reconciliation queue', () => {
     const [sql, params] = mocks.query.mock.calls[0];
     expect(String(sql)).toContain('next_attempt_at = NOW()');
     expect(String(sql)).not.toContain('locked_until = NULL');
-    expect(params).toEqual([50, 2441, observedAt, true]);
+    expect(params).toEqual([50, 2441, observedAt, true, 'SOLORANKED']);
+  });
+  it('stores Flex observations without touching Solo jobs', async () => {
+    mocks.query.mockResolvedValueOnce({
+      rows: [{ inserted: true }],
+      rowCount: 1,
+    });
+    const observedAt = new Date('2026-09-10T12:00:00.000Z');
+    const inserted = await recordLpRankObservation(50, 1800, observedAt, false, 'FLEXRANKED');
+    expect(inserted).toBe(true);
+    const [sql, params] = mocks.query.mock.calls[0];
+    const statement = String(sql);
+    expect(statement).toContain('AND queue_type = $5');
+    expect(statement).toContain('SELECT $1, $5, $2, $3');
+    expect(statement).toContain('next_attempt_at = NOW()');
+    expect(params).toEqual([50, 1800, observedAt, false, 'FLEXRANKED']);
   });
   it('does not report an observation as inserted when nothing was stored', async () => {
     mocks.query.mockResolvedValue({
@@ -67,6 +80,7 @@ describe('LP reconciliation queue', () => {
     expect(normalized).toContain('ON CONFLICT');
     expect(normalized).toContain('DO NOTHING');
     expect(normalized).toContain('next_attempt_at = NOW()');
+    expect(normalized).toContain("AND queue_type = 'SOLORANKED'");
     expect(normalized).not.toContain('locked_until = NULL');
     expect(params).toEqual([
       50,

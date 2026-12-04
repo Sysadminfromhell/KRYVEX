@@ -93,6 +93,12 @@ function mockApplyScenario({
         rowCount: matchUpdateRowCount,
       };
     }
+    if (normalized.startsWith('UPDATE event_participant_rank_snapshots')) {
+      return {
+        rows: [],
+        rowCount: 1,
+      };
+    }
     if (normalized.startsWith('UPDATE event_participants')) {
       return {
         rows: [],
@@ -168,6 +174,47 @@ describe('LP reconciliation apply', () => {
       remainingUnresolved: true,
       reason: 'LP resolution for match match-1 has no evidence',
     });
+    expect(
+      mocks.clientQuery.mock.calls.some(([sql]) => String(sql).includes('UPDATE event_matches')),
+    ).toBe(false);
+  });
+  it('isolates match and claim queries by ranked queue', async () => {
+    mockApplyScenario({
+      matches: [unresolvedMatch()],
+      claim: {
+        attempt_count: 5,
+        lease_active: true,
+      },
+    });
+    await applyLpReconciliationResolutions({
+      eventParticipantId: 50,
+      queueType: 'FLEXRANKED',
+      attemptCount: 4,
+      expectedLeftRankScore: 1500,
+      expectedRightRankScore: null,
+      expectedRightBoundaryAt: null,
+      resolutions: [
+        {
+          providerMatchId: 'match-1',
+          lpDelta: 20,
+          rankScoreAfter: 1520,
+          observationId: 471,
+        },
+      ],
+    });
+    const matchCall = mocks.clientQuery.mock.calls.find(
+      ([sql]) => String(sql).includes('FROM event_matches') && String(sql).includes('FOR UPDATE'),
+    );
+    const claimCall = mocks.clientQuery.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('FROM lp_reconciliation_queue') && String(sql).includes('FOR UPDATE'),
+    );
+    expect(matchCall).toBeDefined();
+    expect(claimCall).toBeDefined();
+    expect(String(matchCall![0])).toContain('queue_type = $2');
+    expect(matchCall![1]).toEqual([50, 'FLEXRANKED']);
+    expect(String(claimCall![0])).toContain('queue_type = $2');
+    expect(claimCall![1]).toEqual([50, 'FLEXRANKED']);
     expect(
       mocks.clientQuery.mock.calls.some(([sql]) => String(sql).includes('UPDATE event_matches')),
     ).toBe(false);
@@ -291,7 +338,7 @@ describe('LP reconciliation apply', () => {
     const matchUpdate = mocks.clientQuery.mock.calls.find(([sql]) =>
       String(sql).includes('UPDATE event_matches'),
     );
-    expect(matchUpdate?.[1]).toEqual(['101', 20, 1500, 1520, 471, false, 50]);
+    expect(matchUpdate?.[1]).toEqual(['101', 20, 1500, 1520, 471, false, 50, 'SOLORANKED']);
     const participantUpdate = mocks.clientQuery.mock.calls.find(([sql]) =>
       String(sql).includes('UPDATE event_participants'),
     );
@@ -576,7 +623,7 @@ describe('LP reconciliation apply', () => {
     const matchUpdate = mocks.clientQuery.mock.calls.find(([sql]) =>
       String(sql).includes('UPDATE event_matches'),
     );
-    expect(matchUpdate?.[1]).toEqual(['101', 0, 1500, 1500, 471, true, 50]);
+    expect(matchUpdate?.[1]).toEqual(['101', 0, 1500, 1500, 471, true, 50, 'SOLORANKED']);
   });
   it('rejects a zero-LP resolution without the remake marker', async () => {
     mockApplyScenario({
@@ -741,4 +788,70 @@ describe('LP reconciliation apply', () => {
       reason: 'Protected zero-LP loss resolution for match match-1 requires observation evidence',
     });
   });
+  it('writes LP evidence only for the selected queue', async () => {
+    mockApplyScenario({
+      matches: [unresolvedMatch()],
+      remainingUnresolved: false,
+    });
+    const result = await applyLpReconciliationResolutions({
+      eventParticipantId: 50,
+      queueType: 'FLEXRANKED',
+      attemptCount: 4,
+      expectedLeftRankScore: 1500,
+      expectedRightRankScore: null,
+      expectedRightBoundaryAt: null,
+      resolutions: [
+        {
+          providerMatchId: 'match-1',
+          lpDelta: 20,
+          rankScoreAfter: 1520,
+          observationId: 471,
+        },
+      ],
+    });
+    expect(result.applied).toBe(true);
+    const updateCall = mocks.clientQuery.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE event_matches'),
+    );
+    expect(String(updateCall?.[0])).toContain('queue_type = $8');
+    expect(String(updateCall?.[0])).toContain('observation.queue_type = $8');
+    expect(updateCall?.[1]?.[7]).toBe('FLEXRANKED');
+    const snapshotCall = mocks.clientQuery.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE event_participant_rank_snapshots'),
+    );
+    expect(snapshotCall?.[1]).toEqual([50, 'FLEXRANKED', 1520]);
+    expect(
+      mocks.clientQuery.mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE event_participants'),
+      ),
+    ).toBe(false);
+  });
+  it('counts unresolved matches only within its queue', async () => {
+    mockApplyScenario({
+      matches: [unresolvedMatch()],
+      remainingUnresolved: false,
+    });
+    await applyLpReconciliationResolutions({
+      eventParticipantId: 50,
+      queueType: 'FLEXRANKED',
+      attemptCount: 4,
+      expectedLeftRankScore: 1500,
+      expectedRightRankScore: null,
+      expectedRightBoundaryAt: null,
+      resolutions: [
+        {
+          providerMatchId: 'match-1',
+          lpDelta: 20,
+          rankScoreAfter: 1520,
+          observationId: 471,
+        },
+      ],
+    });
+    const remainingCall = mocks.clientQuery.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('AS has_unresolved') && String(sql).includes('FROM event_matches'),
+    );
+    expect(String(remainingCall?.[0])).toContain('queue_type = $2');
+    expect(remainingCall?.[1]).toEqual([50, 'FLEXRANKED']);
+  }); 
 });

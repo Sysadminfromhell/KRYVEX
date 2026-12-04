@@ -5,6 +5,8 @@ import {
   retryClaimedLpReconciliation,
 } from '../db/lp-reconciliation';
 import { resolveLpObservationDeltas } from './lp-observation-resolver';
+import type { LeagueRankedQueue } from '../domain/league-queues';
+
 export interface LpReconciliationRunResult {
   status: 'resolved' | 'retry' | 'complete';
   resolvedMatches: number;
@@ -21,13 +23,20 @@ export function getLpReconciliationRetryDelaySeconds(attemptCount: number): numb
 export async function reconcileLpParticipant(
   eventParticipantId: number,
   attemptCount: number,
+  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<LpReconciliationRunResult> {
   let resolutionDiagnostic: string | undefined;
   const retry = async (
     message: string,
     delaySeconds = getLpReconciliationRetryDelaySeconds(attemptCount),
   ): Promise<LpReconciliationRunResult> => {
-    await retryClaimedLpReconciliation(eventParticipantId, attemptCount, delaySeconds, message);
+    await retryClaimedLpReconciliation(
+      eventParticipantId,
+      attemptCount,
+      delaySeconds,
+      message,
+      queueType,
+    );
     return {
       status: 'retry',
       resolvedMatches: 0,
@@ -35,9 +44,9 @@ export async function reconcileLpParticipant(
     };
   };
   try {
-    const context = await getLpReconciliationContext(eventParticipantId);
+    const context = await getLpReconciliationContext(eventParticipantId, queueType);
     if (!context || context.unresolvedMatches.length === 0) {
-      await completeClaimedLpReconciliation(eventParticipantId, attemptCount);
+      await completeClaimedLpReconciliation(eventParticipantId, attemptCount, queueType);
       return {
         status: 'complete',
         resolvedMatches: 0,
@@ -81,6 +90,7 @@ export async function reconcileLpParticipant(
     }
     const result = await applyLpReconciliationResolutions({
       eventParticipantId,
+      queueType,
       attemptCount,
       expectedLeftRankScore: context.leftRankScore,
       expectedRightRankScore: context.rightRankScore,
@@ -98,7 +108,7 @@ export async function reconcileLpParticipant(
     });
     if (!result.applied) {
       if (!result.remainingUnresolved) {
-        await completeClaimedLpReconciliation(eventParticipantId, attemptCount);
+        await completeClaimedLpReconciliation(eventParticipantId, attemptCount, queueType);
         return {
           status: 'complete',
           resolvedMatches: 0,
@@ -108,7 +118,13 @@ export async function reconcileLpParticipant(
       return retry(result.reason ?? 'Could not apply LP reconciliation');
     }
     if (result.remainingUnresolved) {
-      await retryClaimedLpReconciliation(eventParticipantId, attemptCount, 30, null);
+      await retryClaimedLpReconciliation(
+        eventParticipantId,
+        attemptCount,
+        30,
+        'Reconciliation state changed before completion',
+        queueType,
+      );
       return {
         status: 'resolved',
         resolvedMatches: result.resolvedMatches,
@@ -116,14 +132,13 @@ export async function reconcileLpParticipant(
           `Resolved ${result.resolvedMatches} match(es), ` + `more unresolved matches remain`,
       };
     }
-    const completed = await completeClaimedLpReconciliation(eventParticipantId, attemptCount);
+    const completed = await completeClaimedLpReconciliation(
+      eventParticipantId,
+      attemptCount,
+      queueType,
+    );
     if (!completed) {
-      await retryClaimedLpReconciliation(
-        eventParticipantId,
-        attemptCount,
-        30,
-        'Reconciliation state changed before completion',
-      );
+      await retryClaimedLpReconciliation(eventParticipantId, attemptCount, 30, null, queueType);
       return {
         status: 'retry',
         resolvedMatches: result.resolvedMatches,
