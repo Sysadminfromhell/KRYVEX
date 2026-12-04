@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyLpReconciliationResolutions } from '../src/db/lp-reconciliation';
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
@@ -11,8 +12,6 @@ vi.mock('../src/db/client', () => ({
     connect: mocks.connect,
   },
 }));
-
-import { applyLpReconciliationResolutions } from '../src/db/lp-reconciliation';
 
 interface ApplyScenario {
   participant?: {
@@ -156,6 +155,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: 1520,
@@ -229,6 +229,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -258,6 +259,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -283,6 +285,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -316,6 +319,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -339,10 +343,11 @@ describe('LP reconciliation apply', () => {
       String(sql).includes('UPDATE event_matches'),
     );
     expect(matchUpdate?.[1]).toEqual(['101', 20, 1500, 1520, 471, false, 50, 'SOLORANKED']);
-    const participantUpdate = mocks.clientQuery.mock.calls.find(([sql]) =>
-      String(sql).includes('UPDATE event_participants'),
+    const snapshotUpdate = mocks.clientQuery.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE event_participant_rank_snapshots'),
     );
-    expect(participantUpdate?.[1]).toEqual([50, 1520]);
+
+    expect(snapshotUpdate?.[1]).toEqual([50, 'SOLORANKED', 1520]);
   });
   it('rejects resolutions that do not start with the earliest unresolved match', async () => {
     mockApplyScenario({
@@ -360,6 +365,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -396,6 +402,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: 1520,
@@ -436,6 +443,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: 1519,
@@ -467,6 +475,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -500,6 +509,7 @@ describe('LP reconciliation apply', () => {
     await expect(
       applyLpReconciliationResolutions({
         eventParticipantId: 50,
+        queueType: 'SOLORANKED',
         attemptCount: 4,
         expectedLeftRankScore: 1500,
         expectedRightRankScore: null,
@@ -528,6 +538,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -565,6 +576,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -600,6 +612,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -636,6 +649,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -663,6 +677,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 1500,
       expectedRightRankScore: null,
@@ -700,6 +715,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 400,
       expectedRightRankScore: null,
@@ -734,6 +750,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 450,
       expectedRightRankScore: null,
@@ -768,6 +785,7 @@ describe('LP reconciliation apply', () => {
     });
     const result = await applyLpReconciliationResolutions({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 400,
       expectedRightRankScore: null,
@@ -853,5 +871,5 @@ describe('LP reconciliation apply', () => {
     );
     expect(String(remainingCall?.[0])).toContain('queue_type = $2');
     expect(remainingCall?.[1]).toEqual([50, 'FLEXRANKED']);
-  }); 
+  });
 });

@@ -1150,7 +1150,7 @@ describe('admin event routes', () => {
       await app.close();
     }
   });
-  it('rejects Flex events until tracking is implemented', async () => {
+  it('accepts Flex events with the correct configuration', async () => {
     const app = await createTestApp();
     try {
       const response = await app.inject({
@@ -1166,8 +1166,15 @@ describe('admin event routes', () => {
           gameMode: 'ranked_flex',
         },
       });
-      expect(response.statusCode).toBe(400);
-      expect(mocks.scheduleAdminEvent).not.toHaveBeenCalled();
+      expect(response.statusCode).toBe(201);
+      expect(mocks.scheduleAdminEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          game: 'lol',
+          eventType: 'league',
+          source: 'auto',
+          gameMode: 'ranked_flex',
+        }),
+      );
     } finally {
       await app.close();
     }

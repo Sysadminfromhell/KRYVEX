@@ -22,11 +22,29 @@ describe('Game Registry', () => {
       }),
     ).toBe(true);
   });
-  it('rejects unfinished game modes', () => {
+  it.each(['ranked_solo', 'ranked_flex', 'ranked_combined'])(
+    'supports LoL event mode %s',
+    (gameMode) => {
+      expect(
+        isSupportedEventConfig({
+          ...DEFAULT_EVENT_CONFIG,
+          gameMode,
+        }),
+      ).toBe(true);
+      expect(
+        isSupportedEventConfig({
+          ...DEFAULT_EVENT_CONFIG,
+          eventType: 'league',
+          gameMode,
+        }),
+      ).toBe(true);
+    },
+  );
+  it('rejects unsupported LoL game modes', () => {
     expect(
       isSupportedEventConfig({
         ...DEFAULT_EVENT_CONFIG,
-        gameMode: 'ranked_flex',
+        gameMode: 'normal_draft',
       }),
     ).toBe(false);
   });

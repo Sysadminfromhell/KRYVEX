@@ -1,6 +1,10 @@
 import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import { getEventMatchDetails, replaceEventMatchDetails } from '../src/db/event-match-details';
+import {
+  getEventMatchDetails,
+  replaceEventMatchDetails,
+  syncRecentEventMatchDetails,
+} from '../src/db/event-match-details';
 import type { SummonerMatch } from '../src/providers/league-data.types';
 
 function createMatch(): SummonerMatch {
@@ -57,6 +61,79 @@ function createMatch(): SummonerMatch {
 }
 
 describe('event match details', () => {
+  it('skips detail synchronization when matches have no participants', async () => {
+    const match = createMatch();
+    match.participants = undefined;
+    const query = vi.fn();
+    const client = {
+      query,
+    } as unknown as Pick<PoolClient, 'query'>;
+    await syncRecentEventMatchDetails(client, 100, 'SOLORANKED', [match]);
+    expect(query).not.toHaveBeenCalled();
+  });
+  it('ignores matches from other ranked queues', async () => {
+    const soloMatch = createMatch();
+    soloMatch.id = 'solo-1';
+    const flexMatch = createMatch();
+    flexMatch.id = 'flex-1';
+    flexMatch.gameType = 'FLEXRANKED';
+    const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT id') && sql.includes('FROM event_matches')) {
+        return {
+          rows: [{ id: '502' }],
+          rowCount: 1,
+        };
+      }
+      return {
+        rows: [],
+        rowCount: 1,
+      };
+    });
+    const client = {
+      query,
+    } as unknown as Pick<PoolClient, 'query'>;
+    await syncRecentEventMatchDetails(client, 100, 'FLEXRANKED', [soloMatch, flexMatch]);
+    const matchLookups = query.mock.calls.filter(([sql]) =>
+      String(sql).includes('FROM event_matches'),
+    );
+    expect(matchLookups).toHaveLength(1);
+    expect(matchLookups[0][1]).toEqual([100, 'flex-1', 'FLEXRANKED']);
+  });
+  it('synchronizes rich details for Flex matches', async () => {
+    const match = createMatch();
+    match.gameType = 'FLEXRANKED';
+    const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT id') && sql.includes('FROM event_matches')) {
+        return {
+          rows: [{ id: '501' }],
+          rowCount: 1,
+        };
+      }
+      return {
+        rows: [],
+        rowCount: 1,
+      };
+    });
+    const client = {
+      query,
+    } as unknown as Pick<PoolClient, 'query'>;
+    await syncRecentEventMatchDetails(client, 100, 'FLEXRANKED', [match]);
+    const matchLookup = query.mock.calls.find(([sql]) =>
+      String(sql).includes('FROM event_matches'),
+    );
+    expect(matchLookup).toBeDefined();
+    expect(String(matchLookup?.[0])).toContain('queue_type = $3');
+    expect(matchLookup?.[1]).toEqual([100, 'match-123', 'FLEXRANKED']);
+    expect(
+      query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO event_match_details')),
+    ).toBe(true);
+    expect(
+      query.mock.calls.some(([sql]) =>
+        String(sql).includes('INSERT INTO event_match_participants'),
+      ),
+    ).toBe(true);
+    expect(query).toHaveBeenCalledWith('COMMIT');
+  });
   it('replaces rich match details and participants', async () => {
     const query = vi.fn().mockResolvedValue({
       rows: [],

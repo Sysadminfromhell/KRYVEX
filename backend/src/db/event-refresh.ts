@@ -3,6 +3,7 @@ import { db } from './client';
 import { syncRecentEventMatchDetails } from './event-match-details';
 import type { SummonerMatch } from '../providers/league-data.types';
 import { log } from '../utils/logging';
+import type { LeagueRankedQueue } from '../domain/league-queues';
 
 let caller = 'EVENT';
 
@@ -13,18 +14,22 @@ interface ParticipantState {
 async function syncLpReconciliationQueueState(
   client: PoolClient,
   eventParticipantId: number,
+  queueType: LeagueRankedQueue,
 ): Promise<void> {
-  const unresolvedResult = await client.query<{ has_unresolved: boolean }>(
+  const unresolvedResult = await client.query<{
+    has_unresolved: boolean;
+  }>(
     `
       SELECT EXISTS (
         SELECT 1
         FROM event_matches
         WHERE
           event_participant_id = $1
+          AND queue_type = $2
           AND lp_delta_status IN ('pending', 'unknown')
       ) AS has_unresolved
     `,
-    [eventParticipantId],
+    [eventParticipantId, queueType],
   );
   const hasUnresolved = unresolvedResult.rows[0]?.has_unresolved ?? false;
   if (hasUnresolved) {
@@ -32,26 +37,25 @@ async function syncLpReconciliationQueueState(
       `
         INSERT INTO lp_reconciliation_queue (
           event_participant_id,
+          queue_type,
           next_attempt_at
         )
-        VALUES (
-          $1,
-          NOW()
-        )
-        ON CONFLICT (event_participant_id)
+        VALUES ($1, $2, NOW())
+        ON CONFLICT (event_participant_id, queue_type)
         DO NOTHING
       `,
-      [eventParticipantId],
+      [eventParticipantId, queueType],
     );
-
     return;
   }
   await client.query(
     `
       DELETE FROM lp_reconciliation_queue
-      WHERE event_participant_id = $1
+      WHERE
+        event_participant_id = $1
+        AND queue_type = $2
     `,
-    [eventParticipantId],
+    [eventParticipantId, queueType],
   );
 }
 
@@ -63,6 +67,7 @@ export interface EventRefreshOptions {
 }
 export async function updateEventAfterPlayerRefresh(
   eventParticipantId: number,
+  queueType: LeagueRankedQueue,
   eventStartsAt: string,
   eventEndsAt: string | null,
   recentMatches: SummonerMatch[],
@@ -88,7 +93,7 @@ export async function updateEventAfterPlayerRefresh(
     const eventEnd = eventEndsAt === null ? null : new Date(eventEndsAt).getTime();
     const rankedMatches = recentMatches
       .filter((match) => {
-        if (match.gameType !== 'SOLORANKED') {
+        if (match.gameType !== queueType) {
           return false;
         }
         const matchCreatedAt = new Date(match.createdAt).getTime();
@@ -145,11 +150,11 @@ export async function updateEventAfterPlayerRefresh(
           )
           DO NOTHING
           RETURNING id
-          `,
+        `,
         [
           eventParticipantId,
           match.id,
-          match.gameType,
+          queueType,
           match.createdAt,
           match.durationSeconds,
           match.championId,
@@ -177,7 +182,7 @@ export async function updateEventAfterPlayerRefresh(
             AND duration_seconds IS NULL
             AND queue_type = $4
           `,
-          [eventParticipantId, match.id, match.durationSeconds, match.gameType],
+          [eventParticipantId, match.id, match.durationSeconds, queueType],
         );
       }
     }
@@ -194,7 +199,7 @@ export async function updateEventAfterPlayerRefresh(
           AND queue_type = $2
           AND is_sync_anchor = TRUE
         `,
-        [eventParticipantId, newestRankedMatch.gameType],
+        [eventParticipantId, queueType],
       );
       await client.query(
         `
@@ -207,16 +212,16 @@ export async function updateEventAfterPlayerRefresh(
           AND provider_match_id = $2
           AND queue_type = $3
         `,
-        [eventParticipantId, newestRankedMatch.id, newestRankedMatch.gameType],
+        [eventParticipantId, newestRankedMatch.id, queueType],
       );
     }
-    await syncLpReconciliationQueueState(client, eventParticipantId);
+    await syncLpReconciliationQueueState(client, eventParticipantId, queueType);
     await client.query('COMMIT');
     const refreshResult = {
       newMatches,
     };
     try {
-      await syncRecentEventMatchDetails(client, eventParticipantId, recentMatches);
+      await syncRecentEventMatchDetails(client, eventParticipantId, queueType, rankedMatches);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(caller, 'warn', `Participant ${eventParticipantId}: `);

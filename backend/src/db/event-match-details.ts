@@ -4,6 +4,7 @@ import type {
   MatchParticipantSide,
   SummonerMatch,
 } from '../providers/league-data.types';
+import type { LeagueRankedQueue } from '../domain/league-queues';
 
 type QueryClient = Pick<PoolClient, 'query'>;
 
@@ -181,31 +182,36 @@ interface EventMatchIdRow {
 export async function syncRecentEventMatchDetails(
   client: QueryClient,
   eventParticipantId: number,
+  queueType: LeagueRankedQueue,
   recentMatches: SummonerMatch[],
 ): Promise<void> {
   const richMatches = recentMatches
     .filter(
       (match) =>
-        match.gameType === 'SOLORANKED' &&
+        match.gameType === queueType &&
         match.participants !== undefined &&
         match.participants.length > 0,
     )
     .sort(
       (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
     );
+  if (richMatches.length === 0) {
+    return;
+  }
   await client.query('BEGIN');
   try {
     for (const match of richMatches) {
       const eventMatchResult = await client.query<EventMatchIdRow>(
         `
-            SELECT id
-            FROM event_matches
-            WHERE
-              event_participant_id = $1
-              AND provider_match_id = $2
-            LIMIT 1
-          `,
-        [eventParticipantId, match.id],
+          SELECT id
+          FROM event_matches
+          WHERE
+            event_participant_id = $1
+            AND provider_match_id = $2
+            AND queue_type = $3
+          LIMIT 1
+        `,
+        [eventParticipantId, match.id, queueType],
       );
       const eventMatch = eventMatchResult.rows[0];
       if (!eventMatch) {

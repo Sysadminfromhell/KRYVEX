@@ -74,6 +74,20 @@ beforeEach(() => {
 });
 
 describe('LP reconciliation service', () => {
+  it('does not report completion when the claim cannot be deleted', async () => {
+    mocks.getLpReconciliationContext.mockResolvedValue({
+      ...baseContext,
+      unresolvedMatches: [],
+    });
+    mocks.completeClaimedLpReconciliation.mockResolvedValue(false);
+    const result = await reconcileLpParticipant(50, 4, 'FLEXRANKED');
+    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 'FLEXRANKED');
+    expect(result).toEqual({
+      status: 'retry',
+      resolvedMatches: 0,
+      message: 'LP reconciliation claim could not be completed',
+    });
+  });
   it('uses exponential retry delays based on attempt count', () => {
     expect(getLpReconciliationRetryDelaySeconds(1)).toBe(120);
     expect(getLpReconciliationRetryDelaySeconds(2)).toBe(300);
@@ -87,8 +101,8 @@ describe('LP reconciliation service', () => {
       ...baseContext,
       unresolvedMatches: [],
     });
-    const result = await reconcileLpParticipant(50, 4);
-    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
+    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 'SOLORANKED');
     expect(mocks.retryClaimedLpReconciliation).not.toHaveBeenCalled();
     expect(result).toEqual({
       status: 'complete',
@@ -101,8 +115,8 @@ describe('LP reconciliation service', () => {
       ...baseContext,
       eventStatus: 'draft',
     });
-    const result = await reconcileLpParticipant(50, 4);
-    expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 1800, 'Event is draft');
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
+    expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 1800, 'Event is draft', 'SOLORANKED');
     expect(mocks.completeClaimedLpReconciliation).not.toHaveBeenCalled();
     expect(mocks.resolveLpObservationDeltas).not.toHaveBeenCalled();
     expect(result.status).toBe('retry');
@@ -112,7 +126,7 @@ describe('LP reconciliation service', () => {
       ...baseContext,
       unresolvedBlockSynchronized: false,
     });
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.resolveLpObservationDeltas).not.toHaveBeenCalled();
     expect(mocks.applyLpReconciliationResolutions).not.toHaveBeenCalled();
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
@@ -120,6 +134,7 @@ describe('LP reconciliation service', () => {
       4,
       1800,
       'Unresolved block is not fully synchronized',
+      'SOLORANKED',
     );
     expect(result.status).toBe('retry');
   });
@@ -137,7 +152,7 @@ describe('LP reconciliation service', () => {
       remainingUnresolved: true,
       reason: null,
     });
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.resolveLpObservationDeltas).toHaveBeenCalledWith(
       2235,
       [
@@ -170,6 +185,7 @@ describe('LP reconciliation service', () => {
     );
     expect(mocks.applyLpReconciliationResolutions).toHaveBeenCalledWith({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 2235,
       expectedRightRankScore: 2275,
@@ -182,7 +198,7 @@ describe('LP reconciliation service', () => {
         },
       ],
     });
-    expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 30, null);
+    expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 30, null, 'SOLORANKED');
     expect(result).toEqual({
       status: 'resolved',
       resolvedMatches: 1,
@@ -191,13 +207,14 @@ describe('LP reconciliation service', () => {
   });
   it('retries when observations cannot safely resolve any match', async () => {
     mocks.resolveLpObservationDeltas.mockReturnValue([]);
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.applyLpReconciliationResolutions).not.toHaveBeenCalled();
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
       50,
       4,
       1800,
       'Resolved 0/2 matches',
+      'SOLORANKED',
     );
     expect(result).toEqual({
       status: 'retry',
@@ -215,12 +232,13 @@ describe('LP reconciliation service', () => {
       );
       return [];
     });
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
       50,
       4,
       1800,
       'Resolved 0/2 matches',
+      'SOLORANKED',
     );
     expect(result).toEqual({
       status: 'retry',
@@ -248,8 +266,8 @@ describe('LP reconciliation service', () => {
       remainingUnresolved: false,
       reason: null,
     });
-    const result = await reconcileLpParticipant(50, 4);
-    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
+    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 4, 'SOLORANKED');
     expect(result).toEqual({
       status: 'resolved',
       resolvedMatches: 2,
@@ -276,12 +294,13 @@ describe('LP reconciliation service', () => {
       reason: null,
     });
     mocks.completeClaimedLpReconciliation.mockResolvedValue(false);
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
       50,
       4,
       30,
       'Reconciliation state changed before completion',
+      'SOLORANKED',
     );
     expect(result).toEqual({
       status: 'retry',
@@ -303,12 +322,13 @@ describe('LP reconciliation service', () => {
       remainingUnresolved: true,
       reason: 'LP reconciliation claim is no longer active',
     });
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
       50,
       4,
       1800,
       'LP reconciliation claim is no longer active',
+      'SOLORANKED',
     );
     expect(result.status).toBe('retry');
   });
@@ -316,12 +336,13 @@ describe('LP reconciliation service', () => {
     mocks.resolveLpObservationDeltas.mockImplementation(() => {
       throw new Error('Invalid observation timestamp');
     });
-    const result = await reconcileLpParticipant(50, 4);
+    const result = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.retryClaimedLpReconciliation).toHaveBeenCalledWith(
       50,
       4,
       1800,
       'Invalid observation timestamp',
+      'SOLORANKED',
     );
     expect(result).toEqual({
       status: 'retry',
@@ -337,7 +358,7 @@ describe('LP reconciliation service', () => {
       options.onDiagnostic?.('Match match-1: first diagnostic');
       return [];
     });
-    const firstResult = await reconcileLpParticipant(50, 4);
+    const firstResult = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(firstResult).toEqual({
       status: 'retry',
       resolvedMatches: 0,
@@ -345,7 +366,7 @@ describe('LP reconciliation service', () => {
       details: 'Match match-1: first diagnostic',
     });
     mocks.resolveLpObservationDeltas.mockReturnValueOnce([]);
-    const secondResult = await reconcileLpParticipant(50, 4);
+    const secondResult = await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(secondResult).toEqual({
       status: 'retry',
       resolvedMatches: 0,
@@ -368,9 +389,10 @@ describe('LP reconciliation service', () => {
       remainingUnresolved: true,
       reason: null,
     });
-    await reconcileLpParticipant(50, 4);
+    await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.applyLpReconciliationResolutions).toHaveBeenCalledWith({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 2235,
       expectedRightRankScore: 2275,
@@ -418,9 +440,10 @@ describe('LP reconciliation service', () => {
       remainingUnresolved: false,
       reason: null,
     });
-    await reconcileLpParticipant(50, 4);
+    await reconcileLpParticipant(50, 4, 'SOLORANKED');
     expect(mocks.applyLpReconciliationResolutions).toHaveBeenCalledWith({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 4,
       expectedLeftRankScore: 400,
       expectedRightRankScore: null,

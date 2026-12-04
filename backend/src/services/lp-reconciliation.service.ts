@@ -23,7 +23,7 @@ export function getLpReconciliationRetryDelaySeconds(attemptCount: number): numb
 export async function reconcileLpParticipant(
   eventParticipantId: number,
   attemptCount: number,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
+  queueType: LeagueRankedQueue,
 ): Promise<LpReconciliationRunResult> {
   let resolutionDiagnostic: string | undefined;
   const retry = async (
@@ -46,7 +46,18 @@ export async function reconcileLpParticipant(
   try {
     const context = await getLpReconciliationContext(eventParticipantId, queueType);
     if (!context || context.unresolvedMatches.length === 0) {
-      await completeClaimedLpReconciliation(eventParticipantId, attemptCount, queueType);
+      const completed = await completeClaimedLpReconciliation(
+        eventParticipantId,
+        attemptCount,
+        queueType,
+      );
+      if (!completed) {
+        return {
+          status: 'retry',
+          resolvedMatches: 0,
+          message: 'LP reconciliation claim could not be completed',
+        };
+      }
       return {
         status: 'complete',
         resolvedMatches: 0,
@@ -118,13 +129,7 @@ export async function reconcileLpParticipant(
       return retry(result.reason ?? 'Could not apply LP reconciliation');
     }
     if (result.remainingUnresolved) {
-      await retryClaimedLpReconciliation(
-        eventParticipantId,
-        attemptCount,
-        30,
-        'Reconciliation state changed before completion',
-        queueType,
-      );
+      await retryClaimedLpReconciliation(eventParticipantId, attemptCount, 30, null, queueType);
       return {
         status: 'resolved',
         resolvedMatches: result.resolvedMatches,
@@ -138,7 +143,13 @@ export async function reconcileLpParticipant(
       queueType,
     );
     if (!completed) {
-      await retryClaimedLpReconciliation(eventParticipantId, attemptCount, 30, null, queueType);
+      await retryClaimedLpReconciliation(
+        eventParticipantId,
+        attemptCount,
+        30,
+        'Reconciliation state changed before completion',
+        queueType,
+      );
       return {
         status: 'retry',
         resolvedMatches: result.resolvedMatches,

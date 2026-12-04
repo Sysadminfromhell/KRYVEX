@@ -183,6 +183,7 @@ describe('event refresh', () => {
     mocks.insertRowCounts = [1, 1];
     const result = await updateEventAfterPlayerRefresh(
       EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
       EVENT_START,
       EVENT_END,
       matches,
@@ -202,6 +203,7 @@ describe('event refresh', () => {
     mocks.insertRowCounts = [1, 0];
     const result = await updateEventAfterPlayerRefresh(
       EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
       EVENT_START,
       EVENT_END,
       [
@@ -239,6 +241,7 @@ describe('event refresh', () => {
     mocks.queueHasUnresolved = true;
     const result = await updateEventAfterPlayerRefresh(
       EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
       EVENT_START,
       EVENT_END,
       [createMatch()],
@@ -307,7 +310,13 @@ describe('event refresh', () => {
         },
       ],
     });
-    await updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, EVENT_START, EVENT_END, [match]);
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
+      EVENT_START,
+      EVENT_END,
+      [match],
+    );
     const detailInsert = mocks.query.mock.calls.find(([sql]) =>
       String(sql).includes('INSERT INTO event_match_details'),
     );
@@ -329,21 +338,31 @@ describe('event refresh', () => {
   it('rolls back when the event participant does not exist', async () => {
     mocks.participantRows = [];
     await expect(
-      updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, EVENT_START, EVENT_END, []),
+      updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, 'SOLORANKED', EVENT_START, EVENT_END, []),
     ).rejects.toThrow(`Event participant ${EVENT_PARTICIPANT_ID} not found`);
     expect(mocks.query).toHaveBeenCalledWith('ROLLBACK');
     expect(mocks.release).toHaveBeenCalledTimes(1);
   });
   it('commits successful refreshes and always releases the DB client', async () => {
-    await updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, EVENT_START, EVENT_END, []);
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
+      EVENT_START,
+      EVENT_END,
+      [],
+    );
     expect(mocks.query).toHaveBeenCalledWith('BEGIN');
     expect(mocks.query).toHaveBeenCalledWith('COMMIT');
     expect(mocks.release).toHaveBeenCalledTimes(1);
   });
   it('updates the sync anchor only for the matching queue', async () => {
-    await updateEventAfterPlayerRefresh(EVENT_PARTICIPANT_ID, EVENT_START, EVENT_END, [
-      createMatch(),
-    ]);
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'SOLORANKED',
+      EVENT_START,
+      EVENT_END,
+      [createMatch()],
+    );
     const anchorUpdates = mocks.query.mock.calls.filter(
       ([sql]) =>
         String(sql).includes('UPDATE event_matches') && String(sql).includes('is_sync_anchor'),
@@ -353,5 +372,117 @@ describe('event refresh', () => {
     expect(anchorUpdates[0][1]).toEqual([EVENT_PARTICIPANT_ID, 'SOLORANKED']);
     expect(String(anchorUpdates[1][0])).toContain('queue_type = $3');
     expect(anchorUpdates[1][1]).toEqual([EVENT_PARTICIPANT_ID, 'match-1', 'SOLORANKED']);
+  });
+  it('stores Flex matches without including Solo matches', async () => {
+    const matches = [
+      createMatch({
+        id: 'solo-match',
+        gameType: 'SOLORANKED',
+      }),
+      createMatch({
+        id: 'flex-match',
+        gameType: 'FLEXRANKED',
+      }),
+    ];
+    const result = await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'FLEXRANKED',
+      EVENT_START,
+      EVENT_END,
+      matches,
+    );
+    const inserts = mocks.query.mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO event_matches'),
+    );
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][1]?.[1]).toBe('flex-match');
+    expect(inserts[0][1]?.[2]).toBe('FLEXRANKED');
+    expect(result.newMatches).toBe(1);
+    const anchorUpdates = mocks.query.mock.calls.filter(
+      ([sql]) =>
+        String(sql).includes('UPDATE event_matches') && String(sql).includes('is_sync_anchor'),
+    );
+    expect(anchorUpdates).toHaveLength(2);
+    expect(anchorUpdates[0][1]).toEqual([EVENT_PARTICIPANT_ID, 'FLEXRANKED']);
+    expect(anchorUpdates[1][1]).toEqual([EVENT_PARTICIPANT_ID, 'flex-match', 'FLEXRANKED']);
+  });
+  it('creates a reconciliation job for the selected queue', async () => {
+    mocks.queueHasUnresolved = true;
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'FLEXRANKED',
+      EVENT_START,
+      EVENT_END,
+      [createMatch({ gameType: 'FLEXRANKED' })],
+    );
+    const unresolvedQuery = mocks.query.mock.calls.find(([sql]) =>
+      String(sql).includes('AS has_unresolved'),
+    );
+    expect(unresolvedQuery?.[1]).toEqual([EVENT_PARTICIPANT_ID, 'FLEXRANKED']);
+    const queueInsert = mocks.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO lp_reconciliation_queue'),
+    );
+    expect(queueInsert).toBeDefined();
+    expect(String(queueInsert?.[0])).toContain('ON CONFLICT (event_participant_id, queue_type)');
+    expect(queueInsert?.[1]).toEqual([EVENT_PARTICIPANT_ID, 'FLEXRANKED']);
+  });
+  it('deletes only the reconciliation job for the selected queue', async () => {
+    mocks.queueHasUnresolved = false;
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'FLEXRANKED',
+      EVENT_START,
+      EVENT_END,
+      [],
+    );
+    const queueDelete = mocks.query.mock.calls.find(([sql]) =>
+      String(sql).includes('DELETE FROM lp_reconciliation_queue'),
+    );
+    expect(queueDelete).toBeDefined();
+    expect(String(queueDelete?.[0])).toContain('queue_type = $2');
+    expect(queueDelete?.[1]).toEqual([EVENT_PARTICIPANT_ID, 'FLEXRANKED']);
+  });
+  it('synchronizes Flex match details after saving the match', async () => {
+    mocks.eventMatchIds = {
+      'flex-rich': '502',
+    };
+    const match = createMatch({
+      id: 'flex-rich',
+      gameType: 'FLEXRANKED',
+      participants: [
+        {
+          side: 'ALLY',
+          position: 'MID',
+          championId: 90,
+          champion: 'Malzahar',
+          items: ['6653'],
+          damageToChampions: 25000,
+          kills: 8,
+          deaths: 2,
+          assists: 10,
+          laneCs: 200,
+          jungleCs: 0,
+          cs: 200,
+          isTrackedPlayer: true,
+        },
+      ],
+    });
+    await updateEventAfterPlayerRefresh(
+      EVENT_PARTICIPANT_ID,
+      'FLEXRANKED',
+      EVENT_START,
+      EVENT_END,
+      [match],
+    );
+    const lookups = mocks.query.mock.calls.filter(
+      ([sql]) => String(sql).includes('SELECT id') && String(sql).includes('FROM event_matches'),
+    );
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0][1]).toEqual([EVENT_PARTICIPANT_ID, 'flex-rich', 'FLEXRANKED']);
+    const detailInsert = mocks.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO event_match_details'),
+    );
+    expect(detailInsert).toBeDefined();
+    expect(detailInsert?.[1]).toEqual([502, 1800]);
   });
 });

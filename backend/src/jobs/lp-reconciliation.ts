@@ -18,25 +18,33 @@ async function processDueJobs(): Promise<void> {
     if (!job) {
       return;
     }
-    if (job.queueType !== 'SOLORANKED') {
-      throw new Error(`Unsupported LP reconciliation queue: ${job.queueType}`);
-    }
-    const result = await reconcileLpParticipant(
-      job.eventParticipantId,
-      job.attemptCount,
-      job.queueType,
-    );
-    log(
-      caller,
-      'info',
-      `Participant ${job.eventParticipantId} (${job.queueType}): ` +
-        `${result.status} | ${result.resolvedMatches} resolved | ${result.message}`,
-    );
-    if (result.details) {
+    try {
+      const result = await reconcileLpParticipant(
+        job.eventParticipantId,
+        job.attemptCount,
+        job.queueType,
+      );
       log(
         caller,
         'info',
-        `Participant ${job.eventParticipantId} (${job.queueType}): ` + `reason | ${result.details}`,
+        `Participant ${job.eventParticipantId} (${job.queueType}): ` +
+          `${result.status} | ${result.resolvedMatches} resolved | ${result.message}`,
+      );
+
+      if (result.details) {
+        log(
+          caller,
+          'info',
+          `Participant ${job.eventParticipantId} (${job.queueType}): ` +
+            `reason | ${result.details}`,
+        );
+      }
+    } catch (error) {
+      log(
+        caller,
+        'error',
+        `Participant ${job.eventParticipantId} (${job.queueType}): ` +
+          `unexpected worker error | ${error}`,
       );
     }
   }

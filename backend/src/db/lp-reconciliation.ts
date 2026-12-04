@@ -58,7 +58,7 @@ interface LpReconciliationResolution {
 }
 export interface ApplyLpReconciliationRequest {
   eventParticipantId: number;
-  queueType?: LeagueRankedQueue;
+  queueType: LeagueRankedQueue;
   attemptCount: number;
   expectedLeftRankScore: number;
   expectedRightRankScore: number | null;
@@ -167,8 +167,7 @@ export async function claimLpReconciliationJobs(
         queue_type
       FROM lp_reconciliation_queue
       WHERE
-        queue_type = 'SOLORANKED'
-        AND next_attempt_at <= NOW()
+        next_attempt_at <= NOW()
         AND (
           locked_until IS NULL
           OR locked_until <= NOW()
@@ -208,7 +207,7 @@ export async function claimLpReconciliationJobs(
 export async function completeClaimedLpReconciliation(
   eventParticipantId: number,
   attemptCount: number,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
+  queueType: LeagueRankedQueue,
 ): Promise<boolean> {
   const result = await db.query(
     `
@@ -240,7 +239,7 @@ export async function retryClaimedLpReconciliation(
   attemptCount: number,
   delaySeconds: number,
   error: string | null,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
+  queueType: LeagueRankedQueue,
 ): Promise<boolean> {
   const safeDelaySeconds = Math.max(30, Math.min(86_400, Math.floor(delaySeconds)));
   const result = await db.query(
@@ -276,7 +275,7 @@ export async function retryClaimedLpReconciliation(
 export async function releaseClaimedLpReconciliation(
   eventParticipantId: number,
   attemptCount: number,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
+  queueType: LeagueRankedQueue,
 ): Promise<boolean> {
   const result = await db.query(
     `
@@ -297,7 +296,7 @@ export async function releaseClaimedLpReconciliation(
 }
 export async function getLpReconciliationContext(
   eventParticipantId: number,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
+  queueType: LeagueRankedQueue,
 ): Promise<LpReconciliationContext | null> {
   const participantResult = await db.query<ReconciliationParticipantRow>(
     `
@@ -312,17 +311,8 @@ export async function getLpReconciliationContext(
         p.tag_line,
         p.region,
 
-        CASE
-          WHEN $2 = 'SOLORANKED'
-            THEN ep.start_rank_score
-          ELSE ers.start_rank_score
-        END AS start_rank_score,
-
-        CASE
-          WHEN $2 = 'SOLORANKED'
-            THEN ep.end_rank_score
-          ELSE ers.end_rank_score
-        END AS end_rank_score
+        ers.start_rank_score AS start_rank_score,
+        ers.end_rank_score AS end_rank_score
 
       FROM event_participants ep
 
@@ -332,7 +322,7 @@ export async function getLpReconciliationContext(
       JOIN players p
         ON p.id = ep.player_id
 
-      LEFT JOIN event_participant_rank_snapshots ers
+      JOIN event_participant_rank_snapshots ers
         ON ers.event_participant_id = ep.id
         AND ers.queue_type = $2
 
@@ -602,7 +592,7 @@ export async function applyLpReconciliationResolutions(
 ): Promise<ApplyLpReconciliationResult> {
   const {
     eventParticipantId,
-    queueType = 'SOLORANKED',
+    queueType,
     attemptCount,
     expectedLeftRankScore,
     expectedRightRankScore,
@@ -1016,29 +1006,17 @@ export async function applyLpReconciliationResolutions(
     if (rightBoundary === null) {
       const snapshotUpdateResult = await client.query(
         `
-      UPDATE event_participant_rank_snapshots
-      SET last_resolved_rank_score = $3
-      WHERE
-        event_participant_id = $1
-        AND queue_type = $2
-    `,
+        UPDATE event_participant_rank_snapshots
+        SET last_resolved_rank_score = $3
+        WHERE
+          event_participant_id = $1
+          AND queue_type = $2
+        `,
         [eventParticipantId, queueType, calculatedRankScore],
       );
       if (snapshotUpdateResult.rowCount !== 1) {
         throw new Error(
           `Could not update rank snapshot for ` + `${eventParticipantId}/${queueType}`,
-        );
-      }
-      if (queueType === 'SOLORANKED') {
-        await client.query(
-          `
-            UPDATE event_participants
-            SET
-              last_resolved_rank_score = $2,
-              updated_at = NOW()
-            WHERE id = $1
-          `,
-          [eventParticipantId, calculatedRankScore],
         );
       }
     }
@@ -1079,10 +1057,10 @@ export async function applyLpReconciliationResolutions(
 }
 export async function recordLpRankObservation(
   eventParticipantId: number,
+  queueType: LeagueRankedQueue,
   rankScore: number,
   observedAt = new Date(),
   force = false,
-  queueType: LeagueRankedQueue = 'SOLORANKED',
 ): Promise<boolean> {
   const result = await db.query<{ inserted: boolean }>(
     `

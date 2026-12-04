@@ -63,7 +63,7 @@ describe('LP reconciliation queue identity', () => {
     expect(statement).toContain('FOR UPDATE SKIP LOCKED');
     expect(params).toEqual([5, 120]);
   });
-  it('does not claim Flex jobs before Flex reconciliation is ready', async () => {
+  it('claims both ranked queues without a Solo-only filter', async () => {
     mocks.query.mockResolvedValueOnce({
       rows: [],
       rowCount: 0,
@@ -71,6 +71,31 @@ describe('LP reconciliation queue identity', () => {
     await claimLpReconciliationJobs();
     const [sql] = mocks.query.mock.calls[0];
     const statement = String(sql);
-    expect(statement).toContain("queue_type = 'SOLORANKED'");
+    expect(statement).not.toContain("queue_type = 'SOLORANKED'");
+    expect(statement).toContain('queue.queue_type = due_jobs.queue_type');
+    expect(statement).toContain('FOR UPDATE SKIP LOCKED');
+  });
+  it('returns separate jobs for Solo and Flex', async () => {
+    const baseJob = {
+      event_participant_id: '42',
+      attempt_count: 2,
+      next_attempt_at: new Date('2026-12-04T12:00:00Z'),
+      last_attempt_at: null,
+      last_error: null,
+      locked_until: new Date('2026-12-04T12:02:00Z'),
+      created_at: new Date('2026-12-04T11:00:00Z'),
+      updated_at: new Date('2026-12-04T12:00:00Z'),
+    };
+    mocks.query.mockResolvedValueOnce({
+      rows: [
+        { ...baseJob, queue_type: 'SOLORANKED' },
+        { ...baseJob, queue_type: 'FLEXRANKED' },
+      ],
+      rowCount: 2,
+    });
+    const jobs = await claimLpReconciliationJobs(2);
+    expect(jobs).toHaveLength(2);
+    expect(jobs.map((job) => job.queueType)).toEqual(['SOLORANKED', 'FLEXRANKED']);
+    expect(jobs.every((job) => job.eventParticipantId === 42)).toBe(true);
   });
 });

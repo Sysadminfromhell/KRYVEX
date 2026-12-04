@@ -28,7 +28,7 @@ describe('LP reconciliation queue', () => {
       rowCount: 1,
     });
     const observedAt = new Date('2026-09-10T12:00:00.000Z');
-    const inserted = await recordLpRankObservation(50, 2441, observedAt, true);
+    const inserted = await recordLpRankObservation(50, 'SOLORANKED', 2441, observedAt, true);
     expect(inserted).toBe(true);
     const [sql, params] = mocks.query.mock.calls[0];
     expect(String(sql)).toContain('next_attempt_at = NOW()');
@@ -41,7 +41,7 @@ describe('LP reconciliation queue', () => {
       rowCount: 1,
     });
     const observedAt = new Date('2026-09-10T12:00:00.000Z');
-    const inserted = await recordLpRankObservation(50, 1800, observedAt, false, 'FLEXRANKED');
+    const inserted = await recordLpRankObservation(50, 'FLEXRANKED', 1800, observedAt, false);
     expect(inserted).toBe(true);
     const [sql, params] = mocks.query.mock.calls[0];
     const statement = String(sql);
@@ -55,7 +55,7 @@ describe('LP reconciliation queue', () => {
       rows: [{ inserted: false }],
       rowCount: 1,
     });
-    const inserted = await recordLpRankObservation(50, 2441);
+    const inserted = await recordLpRankObservation(50, 'SOLORANKED', 2441);
     expect(inserted).toBe(false);
   });
   it('stores provider history observations in bulk and wakes reconciliation', async () => {
@@ -121,7 +121,13 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 1,
     });
-    const updated = await retryClaimedLpReconciliation(50, 4, 900, 'Still unresolved');
+    const updated = await retryClaimedLpReconciliation(
+      50,
+      4,
+      900,
+      'Still unresolved',
+      'SOLORANKED',
+    );
     expect(updated).toBe(true);
     const [sql, params] = mocks.query.mock.calls[0];
     const normalized = String(sql).replace(/\s+/g, ' ');
@@ -137,7 +143,13 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 0,
     });
-    const updated = await retryClaimedLpReconciliation(50, 4, 900, null);
+    const updated = await retryClaimedLpReconciliation(
+      50,
+      4,
+      900,
+      'Still unresolved',
+      'SOLORANKED',
+    );
     expect(updated).toBe(false);
   });
   it('clamps claimed retry delay to the minimum', async () => {
@@ -145,7 +157,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 1,
     });
-    await retryClaimedLpReconciliation(50, 1, 1, null);
+    await retryClaimedLpReconciliation(50, 1, 1, null, 'FLEXRANKED');
     expect(mocks.query.mock.calls[0][1]?.[2]).toBe(30);
   });
   it('clamps claimed retry delay to the maximum', async () => {
@@ -153,7 +165,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 1,
     });
-    await retryClaimedLpReconciliation(50, 10, 999_999, null);
+    await retryClaimedLpReconciliation(50, 10, 999_999, null, 'SOLORANKED');
     expect(mocks.query.mock.calls[0][1]?.[2]).toBe(86_400);
   });
   it('completes only the matching claim with no unresolved matches', async () => {
@@ -161,7 +173,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 1,
     });
-    const completed = await completeClaimedLpReconciliation(50, 4);
+    const completed = await completeClaimedLpReconciliation(50, 4, 'SOLORANKED');
     expect(completed).toBe(true);
     const [sql, params] = mocks.query.mock.calls[0];
     const normalized = String(sql).replace(/\s+/g, ' ');
@@ -176,7 +188,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 0,
     });
-    const completed = await completeClaimedLpReconciliation(50, 4);
+    const completed = await completeClaimedLpReconciliation(50, 4, 'SOLORANKED');
     expect(completed).toBe(false);
   });
   it('releases only the matching claim', async () => {
@@ -184,7 +196,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 1,
     });
-    const released = await releaseClaimedLpReconciliation(50, 4);
+    const released = await releaseClaimedLpReconciliation(50, 4, 'SOLORANKED');
     expect(released).toBe(true);
     const [sql, params] = mocks.query.mock.calls[0];
     const normalized = String(sql).replace(/\s+/g, ' ');
@@ -199,7 +211,7 @@ describe('LP reconciliation queue', () => {
       rows: [],
       rowCount: 0,
     });
-    const released = await releaseClaimedLpReconciliation(50, 4);
+    const released = await releaseClaimedLpReconciliation(50, 4, 'SOLORANKED');
     expect(released).toBe(false);
   });
 });
@@ -258,7 +270,7 @@ describe('LP reconciliation context', () => {
       .mockResolvedValueOnce({
         rows: [{ synchronized: true }],
       });
-    const context = await getLpReconciliationContext(50);
+    const context = await getLpReconciliationContext(50, 'SOLORANKED');
     expect(context?.rightRankScore).toBeNull();
     expect(context?.rightBoundaryAt).toBeNull();
     expect(context?.eventStatus).toBe('ended');
@@ -333,7 +345,7 @@ describe('LP reconciliation context', () => {
       .mockResolvedValueOnce({
         rows: [{ synchronized: true }],
       });
-    const context = await getLpReconciliationContext(50);
+    const context = await getLpReconciliationContext(50, 'SOLORANKED');
     expect(context?.leftRankScore).toBe(2235);
     expect(context?.unresolvedBlockSynchronized).toBe(true);
     expect(context?.unresolvedMatches).toEqual([
@@ -432,7 +444,7 @@ describe('LP reconciliation context', () => {
       .mockResolvedValueOnce({
         rows: [{ synchronized: true }],
       });
-    const context = await getLpReconciliationContext(50);
+    const context = await getLpReconciliationContext(50, 'SOLORANKED');
     expect(context?.rightRankScore).toBe(2255);
     expect(context?.rightBoundaryAt).toBe('2026-09-08T20:00:00.000Z');
     expect(context?.unresolvedMatches[0]?.durationSeconds).toBe(1800);
@@ -505,7 +517,7 @@ describe('LP reconciliation context', () => {
       .mockResolvedValueOnce({
         rows: [{ synchronized: true }],
       });
-    const context = await getLpReconciliationContext(50);
+    const context = await getLpReconciliationContext(50, 'SOLORANKED');
     expect(context?.rightRankScore).toBeNull();
     expect(context?.rightBoundaryAt).toBeNull();
   });

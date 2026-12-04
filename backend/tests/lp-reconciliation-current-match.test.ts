@@ -52,6 +52,7 @@ beforeEach(() => {
   });
   mocks.applyLpReconciliationResolutions.mockResolvedValue({
     applied: true,
+    queueType: 'SOLORANKED',
     resolvedMatches: 1,
     remainingUnresolved: false,
     reason: null,
@@ -62,9 +63,10 @@ beforeEach(() => {
 
 describe('current match LP reconciliation', () => {
   it('resolves a synchronized latest match from a later rank observation', async () => {
-    const result = await reconcileLpParticipant(50, 1);
+    const result = await reconcileLpParticipant(50, 1, 'SOLORANKED');
     expect(mocks.applyLpReconciliationResolutions).toHaveBeenCalledWith({
       eventParticipantId: 50,
+      queueType: 'SOLORANKED',
       attemptCount: 1,
       expectedLeftRankScore: 2200,
       expectedRightRankScore: null,
@@ -79,7 +81,7 @@ describe('current match LP reconciliation', () => {
       ],
     });
     expect(mocks.retryClaimedLpReconciliation).not.toHaveBeenCalled();
-    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 1);
+    expect(mocks.completeClaimedLpReconciliation).toHaveBeenCalledWith(50, 1, 'SOLORANKED');
     expect(result).toEqual({
       status: 'resolved',
       resolvedMatches: 1,

@@ -8,7 +8,7 @@ import { getActiveEvent, getEventParticipant, getLatestEventMatchCursor } from '
 import { updateEventAfterPlayerRefresh } from '../db/event-refresh';
 import { calculateRankScore } from '../rank';
 import { broadcastLeagueDataProviderHealth, getLeagueDataProvider } from './league-data.service';
-import { fetchIncrementalMatches } from './match-sync.service';
+import { fetchIncrementalRankedMatches } from './match-sync.service';
 import {
   getLeaderboardPlayer,
   loadLeaderboardFromDatabase,
@@ -28,7 +28,13 @@ import {
   recordLpRankObservation,
 } from '../db/lp-reconciliation';
 import { savePlayerRankedQueue } from '../db/player-ranked-queues';
-import { isLeagueRankedQueue } from '../domain/league-queues';
+import {
+  getLeagueEventQueues,
+  isLeagueRankedQueue,
+  type LeagueEventGameMode,
+  type LeagueRankedQueue,
+} from '../domain/league-queues';
+import { getQueueRankSnapshot } from '../db/event-rank-snapshots';
 import { log } from '../utils/logging';
 
 interface RefreshPlayerOptions {
@@ -66,26 +72,41 @@ export async function refreshPlayer(
       `Provider profile request timed out after ${profileTimeoutMs}ms`,
     );
     const rankObservedAt = new Date();
+    const rankScores: Partial<Record<LeagueRankedQueue, number>> = {};
+    for (const queue of profile.queues) {
+      if (!isLeagueRankedQueue(queue.gameType)) {
+        continue;
+      }
+      if (!queue.tier || queue.lp === null || queue.wins === null || queue.losses === null) {
+        continue;
+      }
+      const queueRankScore = calculateRankScore(queue.tier, queue.division, queue.lp);
+      if (queueRankScore === null) {
+        continue;
+      }
+      rankScores[queue.gameType] = queueRankScore;
+      await savePlayerRankedQueue({
+        playerId: player.id,
+        queueType: queue.gameType,
+        tier: queue.tier,
+        division: queue.division,
+        lp: queue.lp,
+        rankScore: queueRankScore,
+        wins: queue.wins,
+        losses: queue.losses,
+      });
+    }
     const solo = profile.queues.find((queue) => queue.gameType === 'SOLORANKED');
-    if (!solo) {
-      throw new Error('No Solo Queue information returned by league data provider');
-    }
-    if (!solo.tier || solo.lp === null || solo.wins === null || solo.losses === null) {
-      throw new Error(`${profile.gameName}#${profile.tagLine} is currently unranked in Solo Queue`);
-    }
-    const rankScore = calculateRankScore(solo.tier, solo.division, solo.lp);
-    if (rankScore === null) {
-      throw new Error('Could not calculate rank score');
-    }
+    const soloRankScore = rankScores.SOLORANKED ?? null;
     await savePlayerCacheSuccess({
       playerId: player.id,
       profileImageUrl: profile.profileImageUrl,
-      tier: solo.tier,
-      division: solo.division,
-      lp: solo.lp,
-      rankScore,
-      seasonWins: solo.wins,
-      seasonLosses: solo.losses,
+      tier: soloRankScore !== null ? (solo?.tier ?? null) : null,
+      division: soloRankScore !== null ? (solo?.division ?? null) : null,
+      lp: soloRankScore !== null ? (solo?.lp ?? null) : null,
+      rankScore: soloRankScore,
+      seasonWins: soloRankScore !== null ? (solo?.wins ?? null) : null,
+      seasonLosses: soloRankScore !== null ? (solo?.losses ?? null) : null,
     });
     for (const queue of profile.queues) {
       if (!isLeagueRankedQueue(queue.gameType)) {
@@ -98,116 +119,161 @@ export async function refreshPlayer(
       if (queueRankScore === null) {
         continue;
       }
-      await savePlayerRankedQueue({
-        playerId: player.id,
-        queueType: queue.gameType,
-        tier: queue.tier,
-        division: queue.division,
-        lp: queue.lp,
-        rankScore: queueRankScore,
-        wins: queue.wins,
-        losses: queue.losses,
-      });
     }
     let refreshedEventId: number | null = null;
     const event = await getActiveEvent();
     if (event && event.startsAt) {
+      if (event.game !== 'lol') {
+        throw new Error(`Unsupported event game: ${event.game}`);
+      }
+      const validModes: readonly string[] = ['ranked_solo', 'ranked_flex', 'ranked_combined'];
+      if (!validModes.includes(event.gameMode)) {
+        throw new Error(`Unsupported LoL game mode: ${event.gameMode}`);
+      }
+      const gameMode = event.gameMode as LeagueEventGameMode;
+      const eventQueues = getLeagueEventQueues(gameMode);
       const participant = await getEventParticipant(event.id, player.id);
       if (participant) {
-        const historyStartsAt = new Date(participant.snapshotCapturedAt).getTime();
-        const historyEndsAt = event.endsAt ? new Date(event.endsAt).getTime() : null;
-        const providerHistoryObservations = profile.lpHistory.flatMap((entry) => {
-          const observedAt = new Date(entry.createdAt);
-          const observedAtMs = observedAt.getTime();
-          if (!Number.isFinite(observedAtMs)) {
-            log(
-              'LP HISTORY',
-              'warn',
-              `${player.gameName}#${player.tagLine}: ignoring provider history entry with invalid timestamp: ${entry.createdAt}`,
-            );
-            return [];
+        if (!provider.getRecentMatchesForQueue) {
+          throw new Error(
+            `Provider ${provider.name} does not support queue-specific match fetching`,
+          );
+        }
+        const activeQueues: LeagueRankedQueue[] = [];
+        const snapshots: Partial<
+          Record<LeagueRankedQueue, Awaited<ReturnType<typeof getQueueRankSnapshot>>>
+        > = {};
+        for (const queueType of eventQueues) {
+          const snapshot = await getQueueRankSnapshot(participant.id, queueType);
+          snapshots[queueType] = snapshot;
+          if (snapshot?.startRankScore !== null && snapshot?.startRankScore !== undefined) {
+            activeQueues.push(queueType);
           }
-          if (
-            observedAtMs < historyStartsAt ||
-            (historyEndsAt !== null && observedAtMs > historyEndsAt) ||
-            !entry.tier ||
-            entry.lp === null
-          ) {
-            return [];
-          }
-          try {
-            const historyRankScore = calculateRankScore(entry.tier, entry.division, entry.lp);
-            if (historyRankScore === null) {
-              return [];
-            }
-            return [{ rankScore: historyRankScore, observedAt }];
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            log(
-              'LP HISTORY',
-              'warn',
-              `${player.gameName}#${player.tagLine}: ignoring invalid provider history entry: ${message}`,
-            );
-            return [];
-          }
-        });
-        const matchCursor = await getLatestEventMatchCursor(participant.id);
-        const matchSync = await fetchIncrementalMatches(
-          (limit) =>
+        }
+        if (activeQueues.length === 0) {
+          throw new Error(`No valid event rank snapshot for participant ${participant.id}`);
+        }
+        const cursors: Partial<
+          Record<LeagueRankedQueue, Awaited<ReturnType<typeof getLatestEventMatchCursor>>>
+        > = {};
+        for (const queueType of activeQueues) {
+          cursors[queueType] = await getLatestEventMatchCursor(participant.id, queueType);
+        }
+        const matchSync = await fetchIncrementalRankedMatches(
+          activeQueues,
+          (queueType, limit) =>
             withTimeout(
-              provider.getRecentMatches(player.gameName, player.tagLine, player.region, limit),
+              provider.getRecentMatchesForQueue!(
+                player.gameName,
+                player.tagLine,
+                player.region,
+                queueType,
+                limit,
+              ),
               matchTimeoutMs,
-              `Provider match request timed out after ${matchTimeoutMs}ms`,
+              `Provider ${queueType} match request timed out after ${matchTimeoutMs}ms`,
             ),
-          participant.snapshotCapturedAt,
-          matchCursor,
+          event.startsAt,
+          cursors,
           provider.maxRecentMatches,
         );
-        if (matchSync.requestedLimit > 5) {
-          log(
-            'MATCH SYNC',
-            'info',
-            `${player.gameName}#${player.tagLine}: backfill expanded to ${matchSync.requestedLimit} matches`,
-          );
-        }
-        if (!matchSync.anchorReached) {
-          const message =
-            `Match backfill limit reached before sync anchor ` +
-            `(${matchSync.requestedLimit} matches)`;
-          if (requireCompleteMatchSync) {
-            throw new Error(message);
+        for (const queueType of activeQueues) {
+          const queueSync = matchSync.byQueue[queueType];
+          if (!queueSync) {
+            throw new Error(`Missing match sync result for ${queueType}`);
           }
-          log(
-            'MATCH SYNC',
-            'warn',
-            `${player.gameName}#${player.tagLine}: ` +
-              `${message}; storing discovered matches as pending`,
-          );
+          if (queueSync.requestedLimit > 5) {
+            log(
+              'MATCH SYNC',
+              'info',
+              `${player.gameName}#${player.tagLine} (${queueType}): ` +
+                `backfill expanded to ${queueSync.requestedLimit} matches`,
+            );
+          }
+          if (!queueSync.anchorReached) {
+            const message =
+              `${queueType}: match backfill limit reached before sync anchor ` +
+              `(${queueSync.requestedLimit} matches)`;
+
+            if (requireCompleteMatchSync) {
+              throw new Error(message);
+            }
+            log(
+              'MATCH SYNC',
+              'warn',
+              `${player.gameName}#${player.tagLine}: ${message}; ` +
+                'storing discovered matches as pending',
+            );
+          }
         }
-        const matchResult = await updateEventAfterPlayerRefresh(
-          participant.id,
-          participant.snapshotCapturedAt,
-          event.endsAt,
-          matchSync.matches,
-          {
-            advanceSyncAnchor: matchSync.anchorReached,
-          },
-        );
-        await recordLpProviderHistoryObservations(participant.id, providerHistoryObservations);
-        await recordLpRankObservation(
-          participant.id,
-          rankScore,
-          rankObservedAt,
-          matchResult.newMatches > 0,
-        );
+        for (const queueType of activeQueues) {
+          const queueSync = matchSync.byQueue[queueType]!;
+          const snapshot = snapshots[queueType];
+          if (!snapshot) {
+            throw new Error(`Missing snapshot for ${queueType}`);
+          }
+          const matchResult = await updateEventAfterPlayerRefresh(
+            participant.id,
+            queueType,
+            snapshot.startCapturedAt,
+            event.endsAt,
+            queueSync.matches,
+            {
+              advanceSyncAnchor: queueSync.anchorReached,
+            },
+          );
+          if (queueType === 'SOLORANKED') {
+            const historyStartsAt = new Date(snapshot.startCapturedAt).getTime();
+            const historyEndsAt = event.endsAt ? new Date(event.endsAt).getTime() : null;
+            const historyObservations = profile.lpHistory.flatMap((entry) => {
+              const observedAt = new Date(entry.createdAt);
+              const timestamp = observedAt.getTime();
+              if (!Number.isFinite(timestamp)) {
+                log(
+                  'LP HISTORY',
+                  'warn',
+                  `Ignoring provider history with invalid timestamp: ${entry.createdAt}`,
+                );
+                return [];
+              }
+              if (
+                timestamp < historyStartsAt ||
+                (historyEndsAt !== null && timestamp > historyEndsAt) ||
+                !entry.tier ||
+                entry.lp === null
+              ) {
+                return [];
+              }
+              try {
+                const score = calculateRankScore(entry.tier, entry.division, entry.lp);
+                return score === null ? [] : [{ rankScore: score, observedAt }];
+              } catch (error) {
+                log('LP HISTORY', 'warn', `Invalid history entry: ${error}`);
+                return [];
+              }
+            });
+            await recordLpProviderHistoryObservations(participant.id, historyObservations);
+          }
+          const currentRankScore = rankScores[queueType];
+          if (currentRankScore !== undefined) {
+            await recordLpRankObservation(
+              participant.id,
+              queueType,
+              currentRankScore,
+              rankObservedAt,
+              matchResult.newMatches > 0,
+            );
+          }
+          if (matchResult.newMatches > 0) {
+            log(
+              'EVENT',
+              'info',
+              `${player.gameName}#${player.tagLine} (${queueType}): ` +
+                `${matchResult.newMatches} new match(es)`,
+            );
+          }
+        }
         refreshedEventId = event.id;
-        if (matchResult.newMatches > 0) {
-          log(
-            'EVENT',
-            'info',
-            `${player.gameName}#${player.tagLine}: ` + `${matchResult.newMatches} new`,
-          );
-        }
       }
     }
     if (updateLeaderboard) {

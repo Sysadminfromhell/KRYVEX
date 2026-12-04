@@ -344,13 +344,13 @@ export async function endAdminEvent(
       id: string;
     }>(
       `
-      SELECT id
-      FROM events
-      WHERE
-        id = $1
-        AND status = 'active'
-      LIMIT 1
-      FOR UPDATE
+        SELECT id
+        FROM events
+        WHERE
+          id = $1
+          AND status = 'active'
+        LIMIT 1
+        FOR UPDATE
       `,
       [eventId],
     );
@@ -361,34 +361,44 @@ export async function endAdminEvent(
       participant_count: string;
     }>(
       `
-      SELECT COUNT(*)::TEXT AS participant_count
-      FROM event_participants
-      WHERE event_id = $1
+        SELECT COUNT(*)::TEXT AS participant_count
+        FROM event_participants
+        WHERE event_id = $1
       `,
       [eventId],
     );
     const participantCount = Number(participantCountResult.rows[0].participant_count);
     const snapshotResult = await client.query(
       `
-      UPDATE event_participants ep
-      SET
-        end_tier = pc.tier,
-        end_division = pc.division,
-        end_lp = pc.lp,
-        end_rank_score = pc.rank_score,
-        end_wins = pc.season_wins,
-        end_losses = pc.season_losses,
-        ended_snapshot_at = NOW(),
-        updated_at = NOW()
-      FROM player_cache pc
-      WHERE
-        ep.event_id = $1
-        AND pc.player_id = ep.player_id
-        AND pc.tier IS NOT NULL
-        AND pc.lp IS NOT NULL
-        AND pc.rank_score IS NOT NULL
-        AND pc.season_wins IS NOT NULL
-        AND pc.season_losses IS NOT NULL
+        WITH legacy_states AS (
+          SELECT
+            ep.id AS participant_id,
+            prq.tier,
+            prq.division,
+            prq.lp,
+            prq.rank_score,
+            prq.season_wins,
+            prq.season_losses
+          FROM event_participants ep
+          LEFT JOIN player_ranked_queues prq
+            ON prq.player_id = ep.player_id
+            AND prq.queue_type = 'SOLORANKED'
+          WHERE ep.event_id = $1
+        )
+        UPDATE event_participants ep
+        SET
+          end_tier = ls.tier,
+          end_division = ls.division,
+          end_lp = ls.lp,
+          end_rank_score = ls.rank_score,
+          end_wins = ls.season_wins,
+          end_losses = ls.season_losses,
+          ended_snapshot_at = NOW(),
+          updated_at = NOW()
+        FROM legacy_states ls
+        WHERE
+          ep.id = ls.participant_id
+          AND ep.ended_snapshot_at IS NULL
       `,
       [eventId],
     );
@@ -447,6 +457,35 @@ export async function endAdminEvent(
     const missingQueueSnapshots = Number(missingQueueSnapshotsResult.rows[0]?.missing_count ?? 0);
     if (missingQueueSnapshots > 0) {
       throw new Error('EVENT_REQUIRED_QUEUE_SNAPSHOT_MISSING');
+    }
+    const missingEndRanksResult = await client.query<{
+      missing_count: string;
+    }>(
+      `
+        SELECT COUNT(*)::TEXT AS missing_count
+        FROM event_participant_rank_snapshots ers
+        JOIN event_participants ep
+          ON ep.id = ers.event_participant_id
+        LEFT JOIN player_ranked_queues prq
+          ON prq.player_id = ep.player_id
+          AND prq.queue_type = ers.queue_type
+        WHERE
+          ep.event_id = $1
+          AND ers.start_rank_score IS NOT NULL
+          AND (
+            prq.player_id IS NULL
+            OR prq.tier IS NULL
+            OR prq.lp IS NULL
+            OR prq.rank_score IS NULL
+            OR prq.season_wins IS NULL
+            OR prq.season_losses IS NULL
+          )
+      `,
+      [eventId],
+    );
+    const missingEndRanks = Number(missingEndRanksResult.rows[0]?.missing_count ?? 0);
+    if (missingEndRanks > 0) {
+      throw new Error('EVENT_REQUIRED_QUEUE_END_RANK_MISSING');
     }
     const queueEndResult = await client.query(
       `
@@ -693,65 +732,84 @@ export async function activateScheduledEvent(eventId: number): Promise<AdminEven
       player_count: string;
     }>(
       `
-      SELECT COUNT(*)::TEXT AS player_count
-      FROM event_player_selections eps
-      JOIN players p
-        ON p.id = eps.player_id
-      JOIN player_cache pc
-        ON pc.player_id = p.id
-      WHERE
-        eps.event_id = $1
-        AND p.enabled = TRUE
-        AND pc.tier IS NOT NULL
-        AND pc.lp IS NOT NULL
-        AND pc.rank_score IS NOT NULL
-        AND pc.season_wins IS NOT NULL
-        AND pc.season_losses IS NOT NULL
+        SELECT COUNT(*)::TEXT AS player_count
+        FROM event_player_selections eps
+        JOIN players p
+          ON p.id = eps.player_id
+        JOIN events e
+          ON e.id = eps.event_id
+        WHERE
+          eps.event_id = $1
+          AND p.enabled = TRUE
+          AND e.game = 'lol'
+          AND e.game_mode IN (
+            'ranked_solo',
+            'ranked_flex',
+            'ranked_combined'
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM player_ranked_queues prq
+            WHERE
+              prq.player_id = p.id
+              AND prq.tier IS NOT NULL
+              AND prq.lp IS NOT NULL
+              AND prq.rank_score IS NOT NULL
+              AND prq.season_wins IS NOT NULL
+              AND prq.season_losses IS NOT NULL
+              AND (
+                (e.game_mode = 'ranked_solo'
+                  AND prq.queue_type = 'SOLORANKED')
+                OR
+                (e.game_mode = 'ranked_flex'
+                  AND prq.queue_type = 'FLEXRANKED')
+                OR
+                (e.game_mode = 'ranked_combined'
+                  AND prq.queue_type IN ('SOLORANKED', 'FLEXRANKED'))
+              )
+          )
       `,
       [eventId],
     );
     const snapshotPlayerCount = Number(snapshotPlayersResult.rows[0].player_count);
     if (snapshotPlayerCount !== selectedPlayerCount) {
-      throw new Error('PLAYER_CACHE_INCOMPLETE');
+      throw new Error('EVENT_REQUIRED_RANKED_QUEUE_INCOMPLETE');
     }
     const participantResult = await client.query(
       `
-      INSERT INTO event_participants (
-        event_id,
-        player_id,
-        start_tier,
-        start_division,
-        start_lp,
-        start_rank_score,
-        start_wins,
-        start_losses,
-        last_resolved_rank_score,
-        snapshot_captured_at
-      )
-      SELECT
-        $1,
-        p.id,
-        pc.tier,
-        pc.division,
-        pc.lp,
-        pc.rank_score,
-        pc.season_wins,
-        pc.season_losses,
-        pc.rank_score,
-        NOW()
-      FROM event_player_selections eps
-      JOIN players p
-        ON p.id = eps.player_id
-      JOIN player_cache pc
-        ON pc.player_id = p.id
-      WHERE
-        eps.event_id = $1
-        AND p.enabled = TRUE
-        AND pc.tier IS NOT NULL
-        AND pc.lp IS NOT NULL
-        AND pc.rank_score IS NOT NULL
-        AND pc.season_wins IS NOT NULL
-        AND pc.season_losses IS NOT NULL
+        INSERT INTO event_participants (
+          event_id,
+          player_id,
+          start_tier,
+          start_division,
+          start_lp,
+          start_rank_score,
+          start_wins,
+          start_losses,
+          last_resolved_rank_score,
+          snapshot_captured_at
+        )
+        SELECT
+          $1,
+          p.id,
+          solo.tier,
+          solo.division,
+          solo.lp,
+          solo.rank_score,
+          solo.season_wins,
+          solo.season_losses,
+          solo.rank_score,
+          NOW()
+        FROM event_player_selections eps
+        JOIN players p
+          ON p.id = eps.player_id
+        LEFT JOIN player_ranked_queues solo
+          ON solo.player_id = p.id
+          AND solo.queue_type = 'SOLORANKED'
+          AND solo.rank_score IS NOT NULL
+        WHERE
+          eps.event_id = $1
+          AND p.enabled = TRUE
       `,
       [eventId],
     );
@@ -789,6 +847,11 @@ export async function activateScheduledEvent(eventId: number): Promise<AdminEven
         LEFT JOIN player_ranked_queues prq
           ON prq.player_id = ep.player_id
           AND prq.queue_type = queues.queue_type
+          AND prq.tier IS NOT NULL
+          AND prq.lp IS NOT NULL
+          AND prq.rank_score IS NOT NULL
+          AND prq.season_wins IS NOT NULL
+          AND prq.season_losses IS NOT NULL
         WHERE ep.event_id = $1
         ON CONFLICT (event_participant_id, queue_type)
         DO NOTHING

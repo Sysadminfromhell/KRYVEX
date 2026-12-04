@@ -12,7 +12,7 @@ export const GAME_REGISTRY: Record<GameId, GameDefinition> = {
     id: 'lol',
     name: 'League of Legends',
     enabled: true,
-    modes: ['ranked_solo', 'ranked_flex'],
+    modes: ['ranked_solo', 'ranked_flex', 'ranked_combined'],
   },
   val: {
     id: 'val',
@@ -66,10 +66,11 @@ export function isSupportedEventConfig(config: EventConfig): boolean {
   if (!game.modes.includes(config.gameMode)) {
     return false;
   }
-  return (
-    config.game === 'lol' &&
-    (config.eventType === 'lp' || config.eventType === 'league') &&
-    config.source === 'auto' &&
-    config.gameMode === 'ranked_solo'
-  );
+  if (config.game !== 'lol') {
+    return false;
+  }
+  if (config.source !== 'auto') {
+    return false;
+  }
+  return config.eventType === 'lp' || config.eventType === 'league';
 }
