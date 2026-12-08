@@ -24,7 +24,7 @@
   "type": "commonjs",
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
-    "@fastify/helmet": "^13.2.0",
+    "@fastify/helmet": "^13.2.1",
     "@fastify/rate-limit": "^11.3.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "argon2": "^0.45.2",
