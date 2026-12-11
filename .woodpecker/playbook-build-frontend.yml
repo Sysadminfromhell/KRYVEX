@@ -38,8 +38,6 @@ steps:
       pull_image: true
       provenance: mode=max
       sbom: true
-      cache_images:
-        - safhdev/kryvex:frontend-next-cache
       buildkit_oci_max_parallelism: 2
       buildkit_debug: true
       labels:
@@ -71,8 +69,6 @@ steps:
       pull_image: true
       provenance: mode=max
       sbom: true
-      cache_images:
-        - safhdev/kryvex:frontend-cache
       buildkit_oci_max_parallelism: 2
       buildkit_debug: true
       labels:
@@ -103,8 +99,6 @@ steps:
       pull_image: true
       provenance: mode=max
       sbom: true
-      cache_images:
-        - safhdev/kryvex:frontend-cache
       buildkit_oci_max_parallelism: 2
       buildkit_debug: true
       labels:
@@ -135,8 +129,6 @@ steps:
       pull_image: true
       provenance: mode=max
       sbom: true
-      cache_images:
-        - safhdev/kryvex:frontend-cache
       buildkit_oci_max_parallelism: 2
       buildkit_debug: true
       labels:
@@ -167,8 +159,6 @@ steps:
       pull_image: true
       provenance: mode=max
       sbom: true
-      cache_images:
-        - safhdev/kryvex:frontend-cache
       buildkit_oci_max_parallelism: 2
       buildkit_debug: true
       labels:
